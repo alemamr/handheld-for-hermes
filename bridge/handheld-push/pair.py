@@ -32,6 +32,21 @@ CODE_LIFE = 100  # Hermes allows 120 seconds; the code on screen is replaced bef
 PATIENCE = 900   # how long to wait for a person to do something in another window
 REDIRECT = "http://127.0.0.1:53682/callback"
 MAC = platform.system() == "Darwin"
+WSL = "microsoft" in platform.release().lower()
+CONTAINER = Path("/.dockerenv").exists() or Path("/run/.containerenv").exists()
+
+
+def screen():
+    """Whether a browser on this computer can show a page to the person."""
+    if os.environ.get("SSH_CONNECTION") or CONTAINER or WSL:
+        return False
+    return platform.system() != "Linux" or bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
+
+
+def browse(url):
+    """Opens the page here, or says where it is. A server may only have a text browser, which would take over."""
+    if not screen() or not webbrowser.open(url):
+        say(f"    Open this on your phone or any computer: {url}")
 
 
 class Stop(Exception):
@@ -127,7 +142,8 @@ class _Stay(urllib.request.HTTPRedirectHandler):
         return None
 
 
-_open = urllib.request.build_opener(_Stay, urllib.request.ProxyHandler({})).open
+_open = urllib.request.build_opener(
+    _Stay, urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=delivery.trust())).open
 
 
 def call(method, url, body=None, cookie=None, timeout=12):
@@ -261,7 +277,7 @@ class Setup:
         if found:
             return found
         if not tailscale_status(ts).get("CertDomains"):
-            webbrowser.open("https://login.tailscale.com/admin/dns")
+            browse("https://login.tailscale.com/admin/dns")
             wait_for("Tailscale needs secure addresses turned on, once. "
                      "In the page that opened, scroll down and press “Enable HTTPS”.",
                      lambda: tailscale_status(ts).get("CertDomains"), every=4)
@@ -360,7 +376,8 @@ class Setup:
 def find_tailscale():
     for p in (os.environ.get("HANDHELD_TAILSCALE"), shutil.which("tailscale"),
               "/Applications/Tailscale.app/Contents/MacOS/Tailscale",
-              r"C:\Program Files\Tailscale\tailscale.exe"):
+              r"C:\Program Files\Tailscale\tailscale.exe", "/mnt/c/Program Files/Tailscale/tailscale.exe",
+              "/usr/local/bin/tailscale", "/var/packages/Tailscale/target/bin/tailscale"):
         if p and Path(p).exists():
             return p
     return None
@@ -370,9 +387,15 @@ def wait_for_tailscale():
     ts = find_tailscale()
     if ts:
         return ts
+    if CONTAINER:
+        raise Stop("Hermes is in a container, and Tailscale belongs on the computer around it.\n"
+                   "There, share Hermes with your own devices:\n"
+                   f"  tailscale serve --bg {web_port()}\n"
+                   "Then run this in the container, with the https address it prints:\n"
+                   "  hermes handheld --address https://…")
     say()
     note("Tailscale connects your phone to this computer privately, from anywhere. It's free for personal use.")
-    webbrowser.open("https://tailscale.com/download")
+    browse("https://tailscale.com/download")
     return wait_for("Install Tailscale from the page that opened. This carries on by itself.", find_tailscale)
 
 
@@ -420,7 +443,7 @@ def free_port(ts):
 def open_link(text):
     m = re.search(r"https://login\.tailscale\.com/\S+", text)
     if m:
-        webbrowser.open(m.group(0))
+        browse(m.group(0))
     return bool(m)
 
 
@@ -487,7 +510,7 @@ def phones():
 
 
 def pair(s, first, minutes=15):
-    remote = bool(os.environ.get("SSH_CONNECTION")) or s.args.terminal
+    remote = s.args.terminal or not screen()
     before, page, code = phones(), None, first
     end = time.time() + minutes * 60
     try:
@@ -498,11 +521,13 @@ def pair(s, first, minutes=15):
             if page:
                 page.show(link)
                 if code is first:
-                    say()
-                    done("A page with a code is open in your browser. Scan it with Handheld.")
-                    if not webbrowser.open(page.url):
-                        say(f"    Open this on this computer: {page.url}")
-            else:
+                    if webbrowser.open(page.url):
+                        say()
+                        done("A page with a code is open in your browser. Scan it with Handheld.")
+                    else:
+                        page.close()
+                        page = None
+            if not page:
                 say("\n" + qr.terminal(qr.encode(link)))
                 say("\n  Scan this with Handheld. It changes every couple of minutes.\n")
             t = time.time() + CODE_LIFE

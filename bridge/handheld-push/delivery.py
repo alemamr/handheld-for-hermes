@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 import base64
+import functools
 import json
 import logging
 import os
 import re
 import shutil
+import ssl
 import subprocess
 import sys
 import threading
@@ -235,9 +237,21 @@ def message(d: dict, e: dict) -> tuple[str, str]:
     return DISCREET.get(e.get("kind"), "Hermes finished"), "Open to see the details."
 
 
+@functools.cache
+def trust() -> ssl.SSLContext:
+    """What the system trusts, plus the list Hermes brings. A fresh Windows or a slim Linux may know few by itself."""
+    c = ssl.create_default_context()
+    try:
+        import certifi
+        c.load_verify_locations(certifi.where())
+    except (ImportError, OSError):
+        pass
+    return c
+
+
 def _post(url: str, data: bytes, headers: dict) -> int:
     req = urllib.request.Request(url, data=data, headers=headers, method="POST")
-    with urllib.request.urlopen(req, timeout=12) as r:
+    with urllib.request.urlopen(req, timeout=12, context=trust()) as r:
         return r.status
 
 
@@ -312,6 +326,21 @@ def apns_payload(d: dict, e: dict) -> dict:
     return out
 
 
+@functools.cache
+def _curl() -> str:
+    """Apple takes HTTP/2 only, and the curl that comes with Windows can't. Git's can."""
+    git = shutil.which("git")
+    found = [shutil.which("curl"), "/usr/bin/curl", "/opt/homebrew/opt/curl/bin/curl"]
+    for up in list(Path(git).resolve().parents)[:4] if git else ():
+        found += [str(up / d / "bin" / "curl.exe") for d in ("mingw64", "ucrt64", "clangarm64", "usr")]
+    for c in found:
+        if c and Path(c).exists():
+            r = subprocess.run([c, "--version"], capture_output=True, encoding="utf-8", errors="replace", timeout=15)
+            if "HTTP2" in (r.stdout or ""):
+                return c
+    raise OSError("sending straight to Apple needs a curl with HTTP/2 on this computer")
+
+
 def send_apns(d: dict, e: dict) -> None:
     a, cfg = d["apns"], _read(root() / "apns.json")
     if not isinstance(cfg, dict):
@@ -336,8 +365,7 @@ def send_apns(d: dict, e: dict) -> None:
         *("header = " + q(f"{k}: {v}") for k, v in headers.items()),
         "data-binary = " + q(body), "write-out = " + q("\n%{http_code}"),
     ])
-    curl = shutil.which("curl") or "/usr/bin/curl"
-    r = subprocess.run([curl, "-K", "-"], input=conf, capture_output=True, encoding="utf-8", timeout=25)
+    r = subprocess.run([_curl(), "-K", "-"], input=conf, capture_output=True, encoding="utf-8", timeout=25)
     text, _, code = r.stdout.rpartition("\n")
     if code == "200":
         return

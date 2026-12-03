@@ -10,6 +10,7 @@ import tempfile
 import time
 import types
 import unittest
+import unittest.mock
 import urllib.parse
 import urllib.request
 
@@ -26,6 +27,7 @@ def load(n):
     s.loader.exec_module(m)
     return m
 delivery, qr, pair = load("delivery"), load("qr"), load("pair")
+REAL_SCREEN = pair.screen
 HOST = "mac.tail1.ts.net"
 
 
@@ -36,6 +38,7 @@ class Computer:
         self.settings.update(k.pop("settings", {}))
         self.installed, self.backend, self.certs, self.web, self.funnel, self.tcp = True, "Running", [HOST], {}, {}, {}
         self.needs_ok = self.denied = False
+        self.screen = True
         self.gateway_up = True
         self.agents = 0
         self.log = []
@@ -102,6 +105,7 @@ class T(unittest.TestCase):
     def setup_on(self, c, **a):
         c.ret = []
         saved = pair.run, pair.alive, pair.time.sleep, pair.find_tailscale, pair.webbrowser.open, pair.pause, pair.MAC, pair.shutil.which
+        pair.screen = lambda: c.screen
         pair.run, pair.alive = c.run, c.alive
         pair.time = types.SimpleNamespace(sleep=c.sleep, time=lambda: c.ticks * 2.0)
         pair.find_tailscale = lambda: "/ts" if c.installed else None
@@ -175,6 +179,34 @@ class T(unittest.TestCase):
         c.on_tick = [lambda c, n: setattr(c, "certs", [HOST] if n >= 2 else None)]
         self.setup_on(c)
         self.assertIn("https://login.tailscale.com/admin/dns", c.opened)
+
+    def test_no_screen_says_where_to_go(self):
+        c = Computer(certs=None, screen=False)
+        c.on_tick = [lambda c, n: setattr(c, "certs", [HOST] if n >= 2 else None)]
+        self.setup_on(c)
+        self.assertEqual(c.opened, [])
+        self.assertIn("https://login.tailscale.com/admin/dns", c.said)
+
+    def test_in_a_container(self):
+        with unittest.mock.patch.object(pair, "CONTAINER", True), self.assertRaises(pair.Stop) as e:
+            self.setup_on(Computer(installed=False))
+        self.assertIn("tailscale serve --bg 9120", str(e.exception))
+        self.assertIn("--address", str(e.exception))
+
+    def test_what_counts_as_a_screen(self):
+        def screen(system, env=(), wsl=False, box=False):
+            with unittest.mock.patch.multiple(pair, WSL=wsl, CONTAINER=box), \
+                    unittest.mock.patch.object(pair.platform, "system", lambda: system), \
+                    unittest.mock.patch.dict(os.environ, dict(env), clear=True):
+                return REAL_SCREEN()
+        self.assertTrue(screen("Darwin"))
+        self.assertTrue(screen("Windows"))
+        self.assertFalse(screen("Linux"))
+        self.assertTrue(screen("Linux", {"DISPLAY": ":0"}))
+        self.assertTrue(screen("Linux", {"WAYLAND_DISPLAY": "wayland-0"}))
+        self.assertFalse(screen("Linux", {"DISPLAY": ":0"}, wsl=True))
+        self.assertFalse(screen("Linux", {"DISPLAY": ":0"}, box=True))
+        self.assertFalse(screen("Darwin", {"SSH_CONNECTION": "1 2 3 4"}))
 
     def test_sharing_needs_ok(self):
         c = Computer(needs_ok=True)

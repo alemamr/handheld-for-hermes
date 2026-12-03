@@ -127,6 +127,7 @@ class Inbox(Quiet):
 
 def serve(handler, port, host="127.0.0.1"):
     s = ThreadingHTTPServer((host, port), handler)
+    s.handle_error = lambda *a: None  # Hermes hung up
     s.daemon_threads = True
     threading.Thread(target=s.serve_forever, daemon=True).start()
 
@@ -383,7 +384,7 @@ if __name__ == "__main__":
         pem = ec.generate_private_key(ec.SECP256R1()).private_bytes(
             s.Encoding.PEM, s.PrivateFormat.PKCS8, s.NoEncryption())
         (HOME / "handheld/lab.p8").write_bytes(pem)
-        write(HOME / "handheld/apns.json", {"key_path": str(HOME / "handheld/lab.p8"), "key_id": "A" * 10, "team_id": "B" * 10})
+        write(HOME / "handheld/apns.json", {"key_path": os.environ.get("LIVE_INSIDE", str(HOME)) + "/handheld/lab.p8", "key_id": "A" * 10, "team_id": "B" * 10})
         phone("apple", apns={"token": "ab" * 32, "environment": "sandbox", "topic": "app.handheldforhermes.ios"})
         r = ask_for_test("apple")
         (HOME / "handheld/apns.json").unlink()
