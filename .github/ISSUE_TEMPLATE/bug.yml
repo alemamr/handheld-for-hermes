@@ -1,0 +1,13 @@
+name: Something's wrong
+description: A bug in the app, the plugin or the relay
+body:
+  - type: markdown
+    attributes: { value: "Please leave out addresses, passwords, pairing codes and the contents of your chats. Security problems: use the private way in SECURITY.md instead." }
+  - type: textarea
+    attributes: { label: What happened, and what you expected, description: The exact steps help most. }
+    validations: { required: true }
+  - type: input
+    attributes: { label: Versions, description: "Handheld (at the bottom of Settings), iOS, Hermes (hermes --version), and the computer's system" }
+    validations: { required: true }
+  - type: textarea
+    attributes: { label: "What `hermes handheld check` says", description: Remove your address first. }

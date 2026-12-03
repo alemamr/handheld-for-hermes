@@ -1,0 +1,137 @@
+import HandheldKit
+import SwiftUI
+
+struct NotificationSettings: View {
+    @Environment(PushModel.self) private var push
+    @Environment(InboxModel.self) private var inbox
+    @AppStorage(Prefs.previews) private var previews = true
+
+    var body: some View {
+        @Bindable var push = push
+        List {
+            Section {
+                switch push.permission {
+                case .notAsked, .unknown: Button("Turn on alerts") { Task { await push.ask() } }
+                case .quiet:
+                    Label("On, quietly", systemImage: "bell.badge").foregroundStyle(.secondary)
+                    Button("Let alerts make a sound and show on the Lock Screen") { Task { await push.ask() } }
+                case .denied:
+                    Button("Allow in iOS Settings") {
+                        if let u = URL(string: UIApplication.openNotificationSettingsURLString) {
+                            UIApplication.shared.open(u)
+                        }
+                    }
+                case .allowed:
+                    Label("Allowed on this iPhone", systemImage: "checkmark.circle.fill")
+                        .foregroundStyle(.green)
+                }
+            }
+            Section {
+                Delivery(title: "While the app is open", detail: "Instant", ok: push.permission == .allowed)
+                Delivery(
+                    title: "Instant push", detail: pushDetail,
+                    ok: push.bridgeVersion != nil && (push.ntfyEnabled || push.hasApplePush))
+                Delivery(
+                    title: "Background check", detail: "iOS decides when, usually a few times a day",
+                    ok: push.permission == .allowed)
+            } header: {
+                Text("How alerts reach you")
+            } footer: {
+                Text(
+                    "Every event is written down on your computer before it’s sent, so a missed alert still shows up under Today."
+                )
+            }
+
+            Section {
+                if push.bridgeVersion == nil {
+                    Text("Run  hermes handheld  on your computer to turn on instant alerts.").font(.subheadline)
+                    Button("Check again") { Task { await push.checkBridge() } }
+                } else {
+                    LabeledContent("Bridge", value: "Version \(push.bridgeVersion ?? "")")
+                }
+                Toggle(
+                    push.hasApplePush ? "Also use the ntfy app as a backup" : "Use the free ntfy app",
+                    isOn: $push.ntfyEnabled)
+                if push.ntfyEnabled {
+                    Toggle("Include message contents", isOn: $push.ntfyContents)
+                    LabeledContent("Topic") { Text(push.topic).font(.footnote.monospaced()).textSelection(.enabled) }
+                    Button("Subscribe in ntfy") { push.subscribe() }
+                }
+                Button("Send a test") { Task { await push.sendTest() } }
+                if let r = push.testResult { Text(r).font(.subheadline).foregroundStyle(.secondary) }
+            } header: {
+                Text("Instant push")
+            } footer: {
+                if push.ntfyEnabled {
+                    Text(
+                        "ntfy is someone else’s server, so it’s only told that something happened. Including contents lets that server read them."
+                    )
+                }
+            }
+            Section("Tell me when") {
+                Toggle("A task finishes", isOn: $push.onDone)
+                Toggle("Hermes needs an answer or approval", isOn: $push.onApproval)
+                Toggle("Something fails", isOn: $push.onFailure)
+                Toggle("An automation finishes", isOn: $push.onCron)
+                Toggle("A board alert goes off", isOn: $push.onBoard)
+                Picker("Only for tasks longer than", selection: $push.minSeconds) {
+                    Text("Any length")
+                        .tag(0)
+                    Text("30 seconds")
+                        .tag(30)
+                    Text("2 minutes")
+                        .tag(120)
+                    Text("10 minutes")
+                        .tag(600)
+                }
+            }
+            Section {
+                Toggle("Show message previews", isOn: $previews).onChange(of: previews) { push.save() }
+                Toggle("Quiet hours", isOn: $push.quiet)
+                if push.quiet {
+                    Picker("From", selection: $push.quietFrom) { hours }
+                    Picker("To", selection: $push.quietTo) { hours }
+                }
+            } footer: {
+                Text("Approvals and questions always come through, even in quiet hours.")
+            }
+        }
+        .navigationTitle("Notifications").navigationBarTitleDisplayMode(.inline)
+        .task {
+            push.refreshPermission()
+            await push.checkBridge()
+        }
+    }
+
+    private var pushDetail: String {
+        push.bridgeVersion == nil
+            ? "Not set up yet"
+            : push.hasApplePush
+                ? "Through Apple, locked end to end" : push.ntfyEnabled ? "Through ntfy" : "Choose how below"
+    }
+
+    private var hours: some View {
+        ForEach(0..<24, id: \.self) { h in
+            Text(Calendar.current.date(from: DateComponents(hour: h))!.formatted(date: .omitted, time: .shortened)).tag(
+                h)
+        }
+    }
+
+    private struct Delivery: View {
+        let title: String, detail: String, ok: Bool
+        var body: some View {
+            Label {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title)
+                    Text(detail)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            } icon: {
+                Image(systemName: ok ? "checkmark.circle.fill" : "circle.dashed").foregroundStyle(
+                    ok ? .green : .secondary)
+            }
+            .accessibilityElement(children: .combine)
+        }
+    }
+}

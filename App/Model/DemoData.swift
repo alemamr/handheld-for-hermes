@@ -1,0 +1,375 @@
+import Foundation
+import HandheldKit
+
+/// A self-contained tour. It is also what App Review uses, since the real app needs the reviewer's own Hermes.
+enum DemoData {
+    static func fill(_ app: AppModel) {
+        func ago(_ h: Double) -> JSONValue { .number(Date.now.timeIntervalSince1970 - h * 3600) }
+        let rows: [JSONValue] = [
+            [
+                "id": "demo-jobs", "title": "Apply to remote product roles",
+                "preview": "I applied to 4 roles and saved 3 for you to review.", "message_count": 18,
+                "last_active": ago(0.4), "pinned": true, "model": "hermes",
+            ],
+            [
+                "id": "demo-trip", "title": "Plan a weekend in Lisbon",
+                "preview": "Here is a two-day plan with bookings to confirm.", "message_count": 9,
+                "last_active": ago(5), "model": "hermes",
+            ],
+            [
+                "id": "demo-code", "title": "Fix the checkout bug",
+                "preview": "The total ignored the discount. I added a test.", "message_count": 31,
+                "last_active": ago(26), "model": "hermes",
+            ],
+        ]
+        let live: [JSONValue] = [
+            [
+                "id": "demo-live", "title": "Find the best flight to Tokyo", "preview": "Comparing fares on six sites.",
+                "message_count": 2, "last_active": ago(0.01), "is_active": true, "model": "hermes",
+            ],
+            [
+                "id": "demo-ask", "title": "Tidy up the Downloads folder", "preview": "Wants to move 214 files.",
+                "message_count": 3, "last_active": ago(0.1), "is_active": true, "model": "hermes",
+            ],
+            [
+                "id": "demo-brief", "title": "Morning brief", "preview": "Two meetings today, and rain after 4 pm.",
+                "message_count": 2, "last_active": ago(15), "source": "cron", "model": "hermes",
+            ],
+        ]
+        app.chats.set((live + rows).compactMap(SessionRow.init))
+        app.commands.setDemo(commands)
+        app.automations.set(
+            [
+                [
+                    "id": "j1", "name": "Board: Job search", "prompt": "~/.hermes/handheld/boards/job-search.json",
+                    "schedule_display": "every 3h", "enabled": true, "next_run_at": ago(-1.5), "last_run_at": ago(1.5),
+                    "last_status": "ok",
+                ],
+                [
+                    "id": "j2", "name": "Morning brief", "prompt": "Summarize my day",
+                    "schedule_display": "Daily at 8:00", "enabled": true, "next_run_at": ago(-9),
+                    "last_run_at": ago(15), "last_status": "ok",
+                ],
+                [
+                    "id": "j3", "name": "Weekly backup check", "prompt": "Check backups",
+                    "schedule_display": "Sundays at 20:00", "enabled": false, "state": "paused",
+                ],
+            ].compactMap { (v: JSONValue) in CronJob(v) })
+        app.boards.setDemo(["job-search": jobs, "price-watch": prices])
+        app.inbox.setDemo([
+            InboxEvent(
+                id: "d1", kind: .done, title: "Apply to remote product roles",
+                body: "Applied to 4 roles. 3 more are saved for you to review.", sessionID: "demo-jobs",
+                date: .now.addingTimeInterval(-1400)),
+            InboxEvent(
+                id: "d2", kind: .board, title: "Price watch", body: "New best price: $1,149, down $46.",
+                boardID: "price-watch", date: .now.addingTimeInterval(-7000)),
+            InboxEvent(
+                id: "d3", kind: .cron, title: "Morning brief", body: "Two meetings today, and rain after 4 pm.",
+                date: .now.addingTimeInterval(-54000)),
+        ])
+        pro(app)
+        for (id, snap) in chats { app.chat(id).demo { $0.load(snap) } }
+        app.chat("demo-live").demo { working(&$0) }
+        app.chat("demo-ask").demo {
+            $0.load([
+                "display_messages": [
+                    ["role": "user", "text": "Sort my Downloads folder by type and date.", "row_id": 1]
+                ], "running": true, "info": ["title": "Tidy up the Downloads folder", "model": "hermes"],
+            ])
+            $0.apply(
+                GatewayEvent(
+                    type: "approval.request", sessionID: "",
+                    payload: [
+                        "prompt_id": "p1", "command": "mv ~/Downloads/*.pdf ~/Documents/Receipts/",
+                        "description": "Move 214 files out of Downloads", "choices": ["once", "session", "deny"],
+                    ]))
+        }
+    }
+
+    /// A task in the middle of being done, so the tour shows what that looks like.
+    static func working(_ t: inout Transcript) {
+        t.load([
+            "display_messages": [
+                ["role": "user", "text": "Find the best flight to Tokyo in April, under $900.", "row_id": 1]
+            ], "info": ["title": "Find the best flight to Tokyo", "model": "hermes"],
+        ])
+        func event(_ type: String, _ payload: JSONValue) {
+            t.apply(GatewayEvent(type: type, sessionID: "", payload: payload))
+        }
+        event("message.start", [:])
+        event(
+            "reasoning.delta",
+            ["text": "April is cherry blossom season, so fares move quickly. I’ll check flexible dates first."])
+        let steps: [(String, JSONValue, String, Double)] = [
+            ("web_search", ["query": "cheap flights to Tokyo April"], "12 results", 1.4),
+            ("browser_exec", ["url": "https://flights.example.com/travel/flights"], "ok", 9.2),
+            ("browser_exec", ["url": "https://fares.example.com"], "ok", 7.8),
+            ("write_file", ["path": "~/Documents/tokyo-fares.md"], "{\"bytes_written\": 812}", 0.2),
+        ]
+        for (n, s) in steps.enumerated() {
+            event("tool.start", ["tool_id": .string("l\(n)"), "name": .string(s.0), "args": s.1])
+            var done: [String: JSONValue] = [
+                "tool_id": .string("l\(n)"), "name": .string(s.0), "args": s.1, "result": .string(s.2),
+                "duration_s": .number(s.3),
+            ]
+            if s.0 == "write_file" {
+                done["inline_diff"] = "+Direct, $842\n+One stop, $795\n+Direct, $881"
+            }
+            event("tool.complete", .object(done))
+        }
+        event(
+            "todo.updated",
+            [
+                "todos": [
+                    ["id": "1", "content": "Check flexible dates", "status": "completed"],
+                    ["id": "2", "content": "Compare six sites", "status": "in_progress"],
+                    ["id": "3", "content": "Pick the best three", "status": "pending"],
+                ]
+            ])
+        event(
+            "subagent.start",
+            [
+                "subagent_id": "h1", "goal": "Check airline sites directly", "task_count": 2, "task_index": 0,
+                "tool_count": 3,
+            ])
+        event("subagent.tool", ["subagent_id": "h1", "tool_name": "browser_exec", "tool_count": 4])
+        event(
+            "subagent.start",
+            [
+                "subagent_id": "h2", "goal": "Look for error fares and deals", "task_count": 2, "task_index": 1,
+                "tool_count": 1,
+            ])
+        event("tool.start", ["tool_id": "l9", "name": "browser_exec", "args": ["url": "https://air.example.com"]])
+    }
+
+    static let commands: JSONValue = [
+        "categories": [
+            [
+                "name": "Session",
+                "pairs": [
+                    ["/new", "Start a new chat (usage: /new [name])"], ["/undo", "Take back your last message"],
+                    ["/plan", "Write a plan before doing anything (usage: /plan [task])"],
+                    ["/goal", "Set a goal Hermes works on until it’s reached (usage: /goal [text])"],
+                    ["/bg", "Run something in the background (usage: /bg <prompt>)"],
+                    ["/btw", "Ask a side question (usage: /btw <question>)"],
+                    ["/compress", "Make room by summarizing earlier messages"],
+                ],
+            ],
+            [
+                "name": "Configuration",
+                "pairs": [
+                    ["/model", "Switch model"], ["/reasoning", "How hard to think"],
+                    ["/personality", "Change how Hermes talks"],
+                ],
+            ],
+            ["name": "Info", "pairs": [["/usage", "Tokens used"], ["/status", "Model, context and session"]]],
+        ],
+        "sub": ["/reasoning": ["low", "medium", "high"]],
+        "skills": ["/google-workspace": ["usage": 0], "/youtube-content": ["usage": 0], "/obsidian": ["usage": 0]],
+    ]
+
+    static func reply(to text: String) -> String {
+        "This is the demo, so nothing was sent anywhere. Connected to your own Hermes, this is where the real answer streams in.\n\n**What you can do from here**\n\n- Start a task and put the phone away\n- Approve or refuse commands\n- Turn results into a dashboard that keeps itself current\n\n```swift\nprint(\"Hello from Hermes\")\n```"
+    }
+
+    static let chats: [(String, JSONValue)] = [
+        (
+            "demo-jobs",
+            [
+                "display_messages": [
+                    [
+                        "role": "user",
+                        "text": "Find remote product roles that fit my résumé and apply to the best ones.", "row_id": 1,
+                    ],
+                    [
+                        "role": "tool", "name": "web_search", "context": "remote senior product manager fintech",
+                        "content": "24 results", "tool_call_id": "a",
+                    ],
+                    [
+                        "role": "tool", "name": "browser_exec", "context": "Opened 9 postings", "content": "ok",
+                        "tool_call_id": "b",
+                    ],
+                    [
+                        "role": "assistant",
+                        "text":
+                            "I applied to **4 roles** and saved **3** for you to review.\n\n| Company | Role | Fit |\n|---|---|---|\n| Northwind | Senior PM | 92% |\n| Contoso | Product Lead | 88% |\n| Fabrikam | PM, Payments | 85% |\n\nEverything is on your **Job search** board, and I’ll check for replies every 3 hours.",
+                        "row_id": 2,
+                    ],
+                ], "info": ["title": "Apply to remote product roles", "model": "hermes"],
+            ]
+        ),
+        (
+            "demo-trip",
+            [
+                "display_messages": [
+                    ["role": "user", "text": "Plan a relaxed weekend in Lisbon for two.", "row_id": 1],
+                    [
+                        "role": "assistant",
+                        "text":
+                            "## Saturday\n\n1. Breakfast in Príncipe Real\n2. Tram 28 to Alfama\n3. Sunset at Miradouro da Graça\n\n## Sunday\n\n- Belém and the riverside\n- Late lunch at the market\n\n> Two restaurants need a booking. Want me to make them?",
+                        "row_id": 2,
+                    ],
+                ], "info": ["title": "Plan a weekend in Lisbon", "model": "hermes"],
+            ]
+        ),
+    ]
+
+    static func day(_ n: Int) -> String {
+        Calendar.current.date(byAdding: .day, value: n, to: .now)!.formatted(
+            .iso8601.year()
+                .month()
+                .day())
+    }
+
+    static var soon: String {
+        Calendar.current.date(bySettingHour: 10, minute: 0, second: 0, of: .now.addingTimeInterval(86400))!.formatted(
+            .iso8601)
+    }
+
+    static func pro(_ app: AppModel) {
+        var s = ProState()
+        s.goals = [
+            Goal(
+                id: "g1", title: "Apply to 30 jobs", board: "job-search", metric: "stat/Applied", target: 30,
+                period: .total),
+            Goal(
+                id: "g2", title: "Land 5 interviews", board: "job-search", metric: "stat/Interviews", target: 5,
+                period: .total),
+        ]
+        s.playbooks = [Playbook.starters[0], Playbook.starters[1]]
+        s.rules = [
+            WatchRule(
+                id: "r1", board: "price-watch", boardTitle: "Price watch", kind: .below, widget: "k",
+                item: "Best price", field: "value", number: 1100)
+        ]
+        for (n, k) in [
+            (0, Momentum.Kind.reviewed), (0, .checked), (0, .moved), (1, .closed), (1, .decided), (1, .reviewed),
+            (2, .checked), (2, .handedOff), (8, .moved), (8, .closed), (9, .built), (9, .reviewed), (10, .checked),
+            (11, .goal), (12, .closed), (13, .decided),
+        ] {
+            for i in 0..<3 {
+                s.ledger.append(
+                    .init(
+                        id: "\(n)\(k.rawValue)\(i)", kind: k,
+                        at: .now.addingTimeInterval(-Double(n) * 86400 - Double(i) * 60)))
+            }
+        }
+        var h: [String: BoardHistory] = [:]
+        for (id, json) in ["job-search": jobs, "price-watch": prices] {
+            var past: Board?
+            var log = BoardHistory()
+            let values: [(String, String)] =
+                id == "price-watch"
+                ? [("$1,260", "$1,149"), ("$1,199", "$1,149"), ("$1,195", "$1,149")]
+                : [("11", "27"), ("17", "27"), ("23", "27")]
+            for (n, v) in values.enumerated() {
+                let old = json.replacingOccurrences(
+                    of: iso, with: Date.now.addingTimeInterval(-Double(6 - n * 2) * 86400).formatted(.iso8601)
+                )
+                .replacingOccurrences(
+                    of: id == "price-watch" ? "\"value\":\"\(v.1)\"" : "\"value\":\(v.1)",
+                    with: id == "price-watch" ? "\"value\":\"\(v.0)\"" : "\"value\":\(v.0)"
+                )
+                .replacingOccurrences(
+                    of: "\"status\":\"Interview\"", with: n == 0 ? "\"status\":\"Applied\"" : "\"status\":\"Interview\""
+                )
+                if let b = Board(id: id, json: old) {
+                    log.record(from: past, to: b)
+                    past = b
+                }
+            }
+            if let b = Board(id: id, json: json) { log.record(from: past, to: b) }
+            h[id] = log
+        }
+        app.pro.setDemo(s, h)
+    }
+
+    static let iso = Date.now.addingTimeInterval(-1400).formatted(.iso8601)
+    static var jobs: String {
+        """
+        {"title":"Job search","icon":"briefcase.fill","accent":"blue","summary":"4 new applications today, 1 interview on Thursday.","updated_at":"\(iso)","widgets":[
+        {"id":"kpi","type":"stats","items":[{"label":"Applied","value":27,"delta":"+4","trend":"up","tone":"good"},{"label":"Interviews","value":3,"delta":"+1","trend":"up","tone":"good"},{"label":"Offers","value":0},{"label":"Response rate","value":"18%","delta":"+2%","trend":"up","tone":"good"}]},
+        {"id":"pipe","type":"kanban","title":"Pipeline","group_by":"status","columns":[{"key":"company","label":"Company"},{"key":"role","label":"Role"},{"key":"status","label":"Status","kind":"status"},{"key":"next","label":"Next step"},{"key":"date","label":"Interview","kind":"date"},{"key":"applied","label":"Applied on","kind":"date"},{"key":"link","label":"Posting","kind":"link"}],"editable":["status"],"options":{"status":["Saved","Applied","Interview","Offer","Rejected"]},"rows":[{"id":"1","company":"Northwind","role":"Senior PM","status":"Interview","next":"Panel, 45 minutes","date":"\(soon)","applied":"\(day(-21))","link":"https://example.com/1"},{"id":"2","company":"Contoso","role":"Product Lead","status":"Applied","next":"Waiting to hear","applied":"\(day(-11))","link":"https://example.com/2"},{"id":"3","company":"Fabrikam","role":"PM, Payments","status":"Applied","next":"Waiting","applied":"\(day(-2))"},{"id":"4","company":"Tailspin","role":"Group PM","status":"Saved","next":"Needs your review"},{"id":"5","company":"Wingtip","role":"PM","status":"Rejected","next":""}]},
+        {"id":"wk","type":"chart","title":"Applications per week","style":"bar","series":[{"name":"Applications","points":[{"x":"Nov 3","y":3},{"x":"Nov 10","y":6},{"x":"Nov 17","y":5},{"x":"Nov 24","y":9},{"x":"Dec 1","y":4}]}]},
+        {"id":"todo","type":"checklist","title":"For you","items":[{"id":"a","title":"Review the Tailspin posting","done":false},{"id":"b","title":"Prepare a portfolio story for Northwind","done":false},{"id":"c","title":"Update résumé headline","done":true}]},
+        {"id":"act","type":"actions","items":[{"label":"Find more","prompt":"Find 5 more roles like the ones I applied to and add them to my job search board.","icon":"magnifyingglass"},{"label":"Prep interview","prompt":"Prepare me for the Northwind interview.","icon":"person.2"}]}]}
+        """
+    }
+
+    static var prices: String {
+        """
+        {"title":"Price watch","icon":"tag.fill","accent":"green","summary":"Best price is $1,149, the lowest in 30 days.","updated_at":"\(iso)","widgets":[
+        {"id":"k","type":"stats","items":[{"label":"Best price","value":"$1,149","delta":"-$46","trend":"down","tone":"good"},{"label":"Offers","value":7}]},
+        {"id":"c","type":"chart","title":"Best price","style":"line","unit":"$","series":[{"name":"Price","points":[{"x":"Nov 26","y":1260},{"x":"Nov 28","y":1199},{"x":"Nov 30","y":1195},{"x":"Dec 1","y":1195},{"x":"Dec 2","y":1149}]}]},
+        {"id":"t","type":"table","title":"Offers","columns":[{"key":"seller","label":"Seller"},{"key":"price","label":"Price","kind":"money"},{"key":"link","label":"Link","kind":"link"}],"rows":[{"id":"1","seller":"Shop A","price":1149,"link":"https://example.com/a"},{"id":"2","seller":"Shop B","price":1175,"link":"https://example.com/b"},{"id":"3","seller":"Shop C","price":1199,"link":"https://example.com/c"}]}]}
+        """
+    }
+}
+
+// What the management screens show in sample mode.
+extension DemoData {
+    static let plugins: ([PluginRow], [PluginOffer]) = (
+        [
+            ["name": "handheld-push", "description": "Alerts and phone features", "source": "git", "enabled": true],
+            ["name": "browser-browserbase", "description": "Cloud browser for tricky sites", "source": "bundled"],
+            ["name": "image-tools", "description": "Make and edit pictures", "source": "bundled", "enabled": true],
+        ].compactMap { PluginRow($0) },
+        [
+            [
+                "name": "home-lights", "repo": "https://github.com/example/home-lights",
+                "description": "Turn lights on and off", "maintainer": "example", "category": "home",
+            ]
+        ].compactMap { PluginOffer($0) }
+    )
+    static let connections: ([ServerRow], [ServerOffer]) = (
+        [
+            ["name": "calendar", "enabled": true, "tool_count": 8],
+            ["name": "notion", "enabled": true, "tool_count": 14],
+        ]
+        .compactMap { ServerRow($0) },
+        [
+            ["name": "airtable", "description": "Bases, tables and records", "auth_type": "oauth"],
+            ["name": "linear", "description": "Issues and projects", "auth_type": "oauth"],
+        ].compactMap { ServerOffer($0) }
+    )
+    static let abilities: [ToolsetRow] = [
+        ["name": "web", "label": "Web search", "description": "Search and read pages", "enabled": true],
+        ["name": "browser", "label": "Browser", "description": "Click, type and scroll on sites", "enabled": true],
+        ["name": "terminal", "label": "Terminal", "description": "Run commands", "enabled": true],
+        ["name": "file", "label": "Files", "description": "Read and change files", "enabled": true],
+        ["name": "image_gen", "label": "Pictures", "description": "Make images", "enabled": false],
+        ["name": "homeassistant", "label": "Smart home", "description": "Lights, locks, heating", "enabled": false],
+    ].compactMap { ToolsetRow($0) }
+    static let channels: [ChannelRow] = [
+        [
+            "id": "telegram", "name": "Telegram", "description": "Message Hermes from Telegram", "enabled": true,
+            "configured": true, "state": "connected",
+        ],
+        ["id": "whatsapp", "name": "WhatsApp", "description": "Message Hermes from WhatsApp"],
+        ["id": "email", "name": "Email", "description": "Write to Hermes by email"],
+    ].compactMap { ChannelRow($0) }
+    static let memories: [MemoryNote] = [
+        .init(id: "memory:0", text: "Prefers window seats and morning flights.", aboutYou: true),
+        .init(id: "memory:1", text: "Looking for a remote product role, not below senior.", aboutYou: true),
+        .init(id: "memory:2", text: "The résumé lives in Documents/Career/resume.pdf.", aboutYou: false),
+    ]
+    static let personality = "Be direct and warm. Short answers for short questions. Say what you checked."
+    static let skills: [SkillRow] = [
+        ["name": "job-search", "description": "Find roles and prepare applications", "category": "career"],
+        ["name": "trip-planner", "description": "Compare flights, hotels and routes", "category": "travel"],
+        ["name": "pdf", "description": "Read and fill documents", "category": "documents"],
+    ].compactMap { SkillRow($0) }
+    static let blueprints: [Blueprint] = [
+        [
+            "key": "morning-brief", "title": "Morning briefing", "category": "daily",
+            "description": "Today’s calendar, weather and anything urgent.", "scheduleHuman": "daily at 08:00",
+            "fields": [["name": "time", "type": "time", "label": "What time?", "default": "08:00"]],
+        ],
+        [
+            "key": "price-watch", "title": "Price watch", "category": "shopping",
+            "description": "Says when something gets cheaper or is back in stock.", "scheduleHuman": "every 6 hours",
+            "fields": [["name": "item", "type": "text", "label": "What should it watch?", "default": ""]],
+        ],
+    ].compactMap { Blueprint($0) }
+}

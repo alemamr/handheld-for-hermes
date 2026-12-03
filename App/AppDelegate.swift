@@ -1,0 +1,99 @@
+import HandheldKit
+import UIKit
+import UserNotifications
+
+final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
+    func application(
+        _ application: UIApplication, didFinishLaunchingWithOptions o: [UIApplication.LaunchOptionsKey: Any]? = nil
+    ) -> Bool {
+        UNUserNotificationCenter.current().delegate = self
+        Notifications.configure()
+        BackgroundRefresh.register()
+        addShortcuts(application)
+        return true
+    }
+
+    private func addShortcuts(_ application: UIApplication) {
+        application.shortcutItems = [
+            UIApplicationShortcutItem(
+                type: "new", localizedTitle: "New chat", localizedSubtitle: nil,
+                icon: .init(systemImageName: "square.and.pencil")),
+            UIApplicationShortcutItem(
+                type: "playbooks", localizedTitle: "Playbooks", localizedSubtitle: nil,
+                icon: .init(systemImageName: "bolt")),
+            UIApplicationShortcutItem(
+                type: "brief", localizedTitle: "Your brief", localizedSubtitle: nil,
+                icon: .init(systemImageName: "sun.horizon")),
+        ]
+    }
+
+    func application(
+        _ application: UIApplication, configurationForConnecting session: UISceneSession,
+        options: UIScene.ConnectionOptions
+    ) -> UISceneConfiguration {
+        if let s = options.shortcutItem { PendingAction.set(s.type) }
+        let c = UISceneConfiguration(name: nil, sessionRole: session.role)
+        c.delegateClass = SceneDelegate.self
+        return c
+    }
+
+    func application(_ a: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken t: Data) {
+        AppModel.shared.push.deviceToken = t.map { String(format: "%02x", $0) }.joined()
+    }
+
+    func application(_ a: UIApplication, didFailToRegisterForRemoteNotificationsWithError e: Error) {
+        AppModel.shared.push.apnsError = e.localizedDescription
+    }
+
+    func userNotificationCenter(
+        _ c: UNUserNotificationCenter, willPresent n: UNNotification
+    ) async -> UNNotificationPresentationOptions {
+        if let id = n.request.content.userInfo["event"] as? String { AlertReceipts.add(id) }
+        return [.banner, .sound, .list]
+    }
+
+    func userNotificationCenter(_ c: UNUserNotificationCenter, didReceive r: UNNotificationResponse) async {
+        var info = r.notification.request.content.userInfo
+        // Still locked, for example because iOS was too busy to unlock it: open it now, so the tap leads to the right place.
+        if let e = info["e"] as? String, let k = Secrets.load(.alertKey), let a = SealedAlert.open(e, key: k) {
+            info = a.info
+        }
+        // An id becomes part of an address on the server, so anything odd is ignored.
+        func id(_ keys: String...) -> String? {
+            keys.lazy.compactMap { info[$0] as? String }.first.flatMap { PairLink.plainID($0) ? $0 : nil }
+        }
+        let session = id("session", "session_id")
+        let app = AppModel.shared
+        await app.launch()
+        switch r.actionIdentifier {
+        case "approve", "deny":
+            guard let session, let prompt = id("prompt", "prompt_id") else { return }
+            let generation = info["generation"] as? Int ?? info["execution_generation"] as? Int ?? 0
+            await QuickAction.respond(
+                session: session, prompt: prompt, generation: generation,
+                choice: r.actionIdentifier == "approve" ? "once" : "deny")
+        case "reply":
+            guard let session, let text = (r as? UNTextInputNotificationResponse)?.userText else { return }
+            app.chat(session).send(text: text)
+            await QuickAction.waitForOutbox()
+        default:
+            if let session {
+                app.openChat(session)
+            } else if info["open"] as? String == "brief" {
+                app.openToday("brief")
+            } else if let b = id("board", "board_id") {
+                app.openBoard(b)
+            } else {
+                app.router.tab = .today
+            }
+        }
+    }
+}
+
+/// Receives a long-press choice on the app icon while the app is already running.
+final class SceneDelegate: NSObject, UIWindowSceneDelegate {
+    func windowScene(_ s: UIWindowScene, performActionFor item: UIApplicationShortcutItem) async -> Bool {
+        AppModel.shared.perform(item.type)
+        return true
+    }
+}

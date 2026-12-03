@@ -1,0 +1,344 @@
+import Foundation
+import HandheldKit
+import Observation
+import UIKit
+import UserNotifications
+
+/// What the phone tells the plugin about how to reach it.
+@Observable final class PushModel {
+    enum Permission { case unknown, notAsked, quiet, denied, allowed }
+    private(set) var permission = Permission.unknown
+    var deviceToken: String? {
+        didSet {
+            if deviceToken != oldValue {
+                save()
+                Task { await registerRelay() }
+            }
+        }
+    }
+    private(set) var relay: RelayAddress? = Secrets.load(.relay)
+        .flatMap { try? JSONDecoder().decode(RelayAddress.self, from: $0) }
+    enum TestState: Equatable { case idle, sending, arrived, sent, failed(String) }
+    private(set) var test = TestState.idle
+    var ntfyContents = UserDefaults.standard.bool(forKey: Prefs.ntfyContents) {
+        didSet {
+            UserDefaults.standard.set(ntfyContents, forKey: Prefs.ntfyContents)
+            save()
+        }
+    }
+    var apnsError: String?
+    private(set) var bridgeVersion: String?
+    private(set) var bridgeLastSeen: Date?
+    /// Whether this computer holds a key for Apple's push. Without one, ntfy is the way.
+    private(set) var macHasApple = false
+    private(set) var testResult: String?
+    var ntfyEnabled = UserDefaults.standard.bool(forKey: "ntfyEnabled") {
+        didSet {
+            UserDefaults.standard.set(ntfyEnabled, forKey: "ntfyEnabled")
+            save()
+        }
+    }
+    var onDone = UserDefaults.standard.object(forKey: "pushDone") as? Bool ?? true {
+        didSet {
+            UserDefaults.standard.set(onDone, forKey: "pushDone")
+            save()
+        }
+    }
+    var onApproval = UserDefaults.standard.object(forKey: "pushApproval") as? Bool ?? true {
+        didSet {
+            UserDefaults.standard.set(onApproval, forKey: "pushApproval")
+            save()
+        }
+    }
+    var onFailure = UserDefaults.standard.object(forKey: "pushFailure") as? Bool ?? true {
+        didSet {
+            UserDefaults.standard.set(onFailure, forKey: "pushFailure")
+            save()
+        }
+    }
+    var onBoard = UserDefaults.standard.object(forKey: "pushBoard") as? Bool ?? true {
+        didSet {
+            UserDefaults.standard.set(onBoard, forKey: "pushBoard")
+            save()
+        }
+    }
+    var onCron = UserDefaults.standard.object(forKey: "pushCron") as? Bool ?? true {
+        didSet {
+            UserDefaults.standard.set(onCron, forKey: "pushCron")
+            save()
+        }
+    }
+    var minSeconds = UserDefaults.standard.integer(forKey: "pushMin") {
+        didSet {
+            UserDefaults.standard.set(minSeconds, forKey: "pushMin")
+            save()
+        }
+    }
+    var quiet = UserDefaults.standard.bool(forKey: "pushQuiet") {
+        didSet {
+            UserDefaults.standard.set(quiet, forKey: "pushQuiet")
+            save()
+        }
+    }
+    var quietFrom = UserDefaults.standard.object(forKey: "pushQuietFrom") as? Int ?? 23 {
+        didSet {
+            UserDefaults.standard.set(quietFrom, forKey: "pushQuietFrom")
+            save()
+        }
+    }
+    var quietTo = UserDefaults.standard.object(forKey: "pushQuietTo") as? Int ?? 7 {
+        didSet {
+            UserDefaults.standard.set(quietTo, forKey: "pushQuietTo")
+            save()
+        }
+    }
+    @ObservationIgnored unowned var app: AppModel!
+    @ObservationIgnored private var saving: Task<Void, Never>?
+
+    /// Random and unguessable: on a public ntfy server, knowing the topic is all it takes to read it.
+    private(set) var topic: String = PushModel.newTopic()
+    private static func newTopic() -> String {
+        if let d = Secrets.load(.ntfyTopic), let t = String(data: d, encoding: .utf8) { return t }
+        let t =
+            "handheld-" + (0..<24).map { _ in String("abcdefghjkmnpqrstuvwxyz23456789".randomElement()!) }.joined()
+        Secrets.save(.ntfyTopic, Data(t.utf8))
+        return t
+    }
+
+    /// Signing out: nothing here should be able to reach this phone again.
+    func forget() {
+        UIApplication.shared.unregisterForRemoteNotifications()
+        deviceToken = nil
+        relay = nil
+        test = .idle
+        testResult = nil
+        ntfyEnabled = false
+        Secrets.save(.ntfyTopic, nil)
+        topic = Self.newTopic()
+    }
+
+    private static func key() -> Data {
+        if let k = Secrets.load(.alertKey), k.count == 32 { return k }
+        let k = SealedAlert.newKey()
+        Secrets.save(.alertKey, k)
+        return k
+    }
+
+    func serverChanged() {
+        refreshPermission()
+        Task { await checkBridge() }
+    }
+
+    /// Keeps this iPhone's registration on the computer current, e.g. after a reinstall.
+    func connected() {
+        save()
+        Task { await registerRelay() }
+        askQuietly()
+        Task { await checkBridge() }
+    }
+
+    func refreshPermission() {
+        Task {
+            let s = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+            permission =
+                switch s {
+                case .notDetermined: .notAsked
+                case .denied: .denied
+                case .provisional: .quiet
+                default: .allowed
+                }
+            if permission == .allowed || permission == .quiet {
+                registerRemote()
+                save()
+            }
+        }
+    }
+
+    func ask() async {
+        _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])
+        refreshPermission()
+    }
+
+    /// On by default without interrupting anyone: alerts go quietly to Notification Center until the person says yes to more.
+    private func askQuietly() {
+        Task {
+            let c = UNUserNotificationCenter.current()
+            guard await c.notificationSettings().authorizationStatus == .notDetermined else { return }
+            _ = try? await c.requestAuthorization(options: [.alert, .sound, .badge, .provisional])
+            refreshPermission()
+        }
+    }
+
+    private static var sandbox: Bool {
+        #if DEBUG
+            true
+        #else
+            false
+        #endif
+    }
+
+    private func registerRelay() async {
+        guard let url = AlertRelay.url, let t = deviceToken, app.server != nil,
+            !(relay?.isFresh(relay: url, token: t) ?? false)
+        else { return }
+        for wait in [0, 2, 10] {
+            try? await Task.sleep(for: .seconds(wait))
+            guard let a = try? await RelayAddress.register(url, token: t, sandbox: Self.sandbox) else { continue }
+            guard deviceToken == t, app.server != nil else { return }
+            relay = a
+            Secrets.save(.relay, try? JSONEncoder().encode(a))
+            save()
+            return
+        }
+    }
+
+    private func registerRemote() {
+        #if DEBUG
+            // The Simulator can't get a real push token.
+            if let t = ProcessInfo.processInfo.environment["HANDHELD_FAKE_TOKEN"] {
+                deviceToken = t
+                return
+            }
+        #endif
+        #if !SIDELOAD
+            UIApplication.shared.registerForRemoteNotifications()
+        #endif
+    }
+
+    /// Builds that can't use Apple's push, or a computer that isn't set up for it.
+    var needsNtfy: Bool { !hasApplePush }
+    /// Native alerts work, through this person's own key or the relay.
+    var hasApplePush: Bool { deviceToken != nil && (macHasApple || relay != nil) }
+    func subscribe() {
+        guard let u = URL(string: "ntfy://ntfy.sh/\(topic)") else { return }
+        UIApplication.shared.open(u) { ok in if !ok { UIApplication.shared.open(SetupGuide.ntfyStore) } }
+    }
+
+    func checkBridge() async {
+        guard let api = app.api, let t = try? await api.readText("~/.hermes/handheld/bridge.json"),
+            let v = try? JSONValue.parse(t)
+        else {
+            bridgeVersion = nil
+            return
+        }
+        bridgeVersion = v["version"].string
+        bridgeLastSeen = HermesDate.parse(v["seen_at"])
+        macHasApple = v["apns"].bool ?? false
+    }
+
+    private var document: JSONValue {
+        var d: [String: JSONValue] = [
+            "device": .string(UIDevice.current.name),
+            "kinds": [
+                "done": .bool(onDone), "approval": .bool(onApproval), "failed": .bool(onFailure), "cron": .bool(onCron),
+                "board": .bool(onBoard),
+            ],
+            "min_seconds": .number(Double(minSeconds)),
+            "preview": .bool(UserDefaults.standard.object(forKey: Prefs.previews) as? Bool ?? true),
+            "ntfy": [
+                "enabled": .bool(ntfyEnabled), "server": "https://ntfy.sh", "topic": .string(topic),
+                "contents": .bool(ntfyContents),
+            ],
+            "timezone": .string(TimeZone.current.identifier),
+            "utc_offset": .number(Double(TimeZone.current.secondsFromGMT() / 60)),
+        ]
+        d["quiet"] = quiet ? ["from": .number(Double(quietFrom)), "to": .number(Double(quietTo))] : nil
+        if deviceToken != nil { d["alert_key"] = .string(Self.key().base64EncodedString()) }
+        if let r = relay, deviceToken == r.token {
+            d["relay"] = ["url": .string(r.relay.absoluteString), "address": .string(r.address)]
+        }
+        if let t = deviceToken {
+            d["apns"] = [
+                "token": .string(t), "environment": .string(Self.sandbox ? "sandbox" : "production"),
+                "topic": .string(Bundle.main.bundleIdentifier ?? ""),
+            ]
+        }
+        return .object(d)
+    }
+
+    var fileID: String { (UIDevice.current.identifierForVendor ?? UUID()).uuidString.lowercased() }
+
+    func stopSaving() { saving?.cancel() }
+
+    func save() {
+        saving?.cancel()
+        saving = Task {
+            try? await Task.sleep(for: .milliseconds(500))
+            guard !Task.isCancelled, app.server != nil, let api = app.api else { return }
+            try? await api.makeDirectory("~/.hermes/handheld")
+            try? await api.makeDirectory("~/.hermes/handheld/devices")
+            guard !Task.isCancelled else { return }
+            try? await api.writeText(
+                "~/.hermes/handheld/devices/\(fileID).json",
+                String(decoding: document.data(pretty: true), as: UTF8.self)
+            )
+        }
+    }
+
+    /// Sends one alert the whole way round and waits for it, so nobody has to say whether it worked.
+    func sendTest() async {
+        guard let api = app.api, test != .sending else { return }
+        test = .sending
+        testResult = "Sending…"
+        let id = UUID().uuidString.lowercased()
+        func fail(_ s: String) {
+            test = .failed(s)
+            testResult = s
+        }
+        do {
+            try await api.makeDirectory("~/.hermes/handheld")
+            try await api.makeDirectory("~/.hermes/handheld/devices")
+            try await api.writeText(
+                "~/.hermes/handheld/devices/\(fileID).json",
+                String(decoding: document.data(pretty: true), as: UTF8.self)
+            )
+            try await api.makeDirectory("~/.hermes/handheld/requests")
+            try await api.writeText(
+                "~/.hermes/handheld/requests/\(id).json", "{\"type\":\"test\",\"device\":\"\(fileID)\"}")
+            var answer: JSONValue?
+            for _ in 0..<20 where answer == nil {
+                try await Task.sleep(for: .seconds(1))
+                if let t = try await api.readText("~/.hermes/handheld/requests/\(id).result") {
+                    answer = try? JSONValue.parse(t)
+                }
+            }
+            guard let answer else { return fail("Your computer didn’t answer. Run  hermes handheld check  there.") }
+            guard answer["ok"].bool == true else {
+                return fail("Not delivered: \(answer["error"].string ?? "unknown error")")
+            }
+            guard answer["via"].string != "ntfy", let event = answer["event"].string else {
+                test = .sent
+                testResult = "Sent. It should pop up in a few seconds."
+                return
+            }
+            for _ in 0..<30 {
+                if AlertReceipts.load()[event] != nil {
+                    test = .arrived
+                    testResult = "It arrived. Alerts work."
+                    Haptics.success()
+                    return
+                }
+                try await Task.sleep(for: .seconds(1))
+            }
+            fail("Sent, but this iPhone hasn’t received it yet. Check that it’s online, then try again.")
+        } catch {
+            if error.isCancellation {
+                test = .idle
+                testResult = nil
+            } else {
+                fail(error.friendly)
+            }
+        }
+    }
+}
+
+/// Where locked alerts go on their way to Apple. Set once the relay is running; without it the app uses ntfy or the person's own key.
+enum AlertRelay {
+    private static let deployed: URL? = nil
+    static var url: URL? {
+        #if DEBUG
+            if let s = ProcessInfo.processInfo.environment["HANDHELD_RELAY"] { return URL(string: s) }
+        #endif
+        return deployed
+    }
+}

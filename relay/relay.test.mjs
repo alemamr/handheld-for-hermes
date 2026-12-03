@@ -1,0 +1,279 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { createServer } from 'node:http2'
+import { connect } from 'node:net'
+import { generateKeyPairSync, createVerify, verify } from 'node:crypto'
+import { handle, makeAddress, openAddress, providerToken, forgetToken } from './core.mjs'
+import { http2Sender, limiter, serve } from './server.mjs'
+
+const pair = generateKeyPairSync('ec', { namedCurve: 'P-256' })
+const env = () => ({
+  RELAY_SECRET: 'x'.repeat(40),
+  APNS_KEY: pair.privateKey.export({ type: 'pkcs8', format: 'pem' }),
+  APNS_KEY_ID: 'KEY1234567',
+  APNS_TEAM_ID: 'TEAM123456',
+  APNS_TOPIC: 'app.handheldforhermes.ios',
+  ALLOW_SANDBOX: '1',
+})
+const token = 'ab'.repeat(32)
+const post = (p, b) =>
+  new Request('https://relay' + p, {
+    method: 'POST',
+    body: typeof b === 'string' ? b : JSON.stringify(b),
+  })
+const id = 'evt-12345678'
+const okSend =
+  calls =>
+  async (...a) => {
+    calls.push(a)
+    return { status: 200 }
+  }
+
+test('registers, and the address says nothing', async () => {
+  const e = env(),
+    r = await handle(post('/v1/register', { token, env: 'production' }), e)
+  const { address } = await r.json()
+  assert.equal(r.status, 200)
+  assert.ok(
+    !address.includes(token) &&
+      !Buffer.from(address, 'base64url').toString('latin1').includes(token),
+  )
+  assert.equal((await openAddress(e, address)).t, token)
+  assert.notEqual(
+    address,
+    (await (await handle(post('/v1/register', { token, env: 'production' }), e)).json()).address,
+    'never the same twice',
+  )
+  assert.equal(await openAddress({ RELAY_SECRET: 'y'.repeat(40) }, address), null)
+  assert.equal(await openAddress(e, address.slice(0, -2) + 'AA'), null)
+})
+test('refuses nonsense', async () => {
+  for (const b of [
+    '',
+    '[]',
+    'null',
+    '{',
+    { token: 'zz', env: 'production' },
+    { token, env: 'moon' },
+    { token: token + '/../x', env: 'production' },
+    { token },
+  ])
+    assert.equal((await handle(post('/v1/register', b), env())).status, 400, JSON.stringify(b))
+  assert.equal(
+    (await handle(post('/v1/register', { token, env: 'sandbox' }), { ...env(), ALLOW_SANDBOX: '' }))
+      .status,
+    400,
+  )
+  assert.equal((await handle(post('/v1/register', 'x'.repeat(9000)), env())).status, 400)
+  const to = await makeAddress(env(), { t: token, s: 0 })
+  for (const b of [
+    {},
+    { to },
+    { to, id: 'short' },
+    { to, id: 'bad id here!' },
+    { to, id, data: 'x'.repeat(3001) },
+    { to, id, data: '<script>' },
+    { to: 'x'.repeat(700), id },
+  ])
+    assert.equal(
+      (await handle(post('/v1/push', b), env(), okSend([]))).status,
+      400,
+      JSON.stringify(b).slice(0, 60),
+    )
+  assert.equal(
+    (await handle(post('/v1/push', { to: 'nonsense', id }), env(), okSend([]))).status,
+    410,
+  )
+  assert.equal((await handle(new Request('https://relay/v1/push'), env())).status, 404)
+  assert.equal((await handle(post('/other', {}), env())).status, 404)
+  assert.equal((await handle(new Request('https://relay/'), env())).status, 200)
+})
+test('passes the locked alert on, unread', async () => {
+  const e = env(),
+    calls = [],
+    to = await makeAddress(e, { t: token, s: 0 })
+  assert.equal(
+    (
+      await handle(
+        post('/v1/push', {
+          to,
+          id,
+          data: 'QUJD',
+          urgent: true,
+          ttl: 600,
+          title: 'SECRET',
+          sound: 'x',
+        }),
+        e,
+        okSend(calls),
+      )
+    ).status,
+    200,
+  )
+  const [host, t, h, p] = calls[0],
+    v = JSON.parse(p)
+  assert.equal(host, 'api.push.apple.com')
+  assert.equal(t, token)
+  assert.equal(h['apns-topic'], 'app.handheldforhermes.ios')
+  assert.equal(h['apns-collapse-id'], id)
+  assert.equal(h['apns-priority'], '10')
+  assert.ok(Math.abs(Number(h['apns-expiration']) - Date.now() / 1000 - 600) < 5)
+  assert.equal(v.e, 'QUJD')
+  assert.equal(v.aps['mutable-content'], 1)
+  assert.equal(v.aps['interruption-level'], 'time-sensitive')
+  assert.ok(!p.includes('SECRET'))
+  await handle(
+    post('/v1/push', { to: await makeAddress(e, { t: token, s: 1 }), id, data: 'x'.repeat(3000) }),
+    e,
+    okSend(calls),
+  )
+  assert.equal(calls[1][0], 'api.sandbox.push.apple.com')
+  assert.ok(Buffer.byteLength(calls[1][3]) <= 4096, 'Apple allows 4096 bytes')
+})
+test('signs the way Apple expects', async () => {
+  forgetToken()
+  const e = env(),
+    t = await providerToken(e),
+    [h, c, s] = t.split('.')
+  assert.deepEqual(JSON.parse(Buffer.from(h, 'base64url')), { alg: 'ES256', kid: 'KEY1234567' })
+  assert.equal(JSON.parse(Buffer.from(c, 'base64url')).iss, 'TEAM123456')
+  assert.ok(
+    verify(
+      'sha256',
+      Buffer.from(h + '.' + c),
+      { key: pair.publicKey, dsaEncoding: 'ieee-p1363' },
+      Buffer.from(s, 'base64url'),
+    ),
+  )
+  assert.equal(await providerToken(e), t, 'reused, as Apple asks')
+  assert.notEqual(await providerToken(e, Date.now() + 41 * 60_000), t)
+})
+test('what each answer from Apple becomes', async () => {
+  const e = env(),
+    to = await makeAddress(e, { t: token, s: 0 }),
+    go = async (...answers) => {
+      let n = 0
+      const r = await handle(post('/v1/push', { to, id }), e, async () => {
+        const a = answers[Math.min(n++, answers.length - 1)]
+        if (a instanceof Error) throw a
+        return a
+      })
+      return [r.status, n]
+    }
+  assert.deepEqual(await go({ status: 410, reason: 'Unregistered' }), [410, 1])
+  assert.deepEqual(await go({ status: 400, reason: 'BadDeviceToken' }), [410, 1])
+  assert.deepEqual(
+    await go({ status: 403, reason: 'ExpiredProviderToken' }, { status: 200 }),
+    [200, 2],
+    'a stale signature is renewed, once',
+  )
+  assert.deepEqual(await go({ status: 403, reason: 'InvalidProviderToken' }), [503, 2])
+  assert.deepEqual(await go({ status: 500 }), [503, 1])
+  assert.deepEqual(await go({ status: 429 }), [429, 1])
+  assert.deepEqual(await go(new Error('network')), [503, 1])
+})
+test('limits', async () => {
+  const e = { ...env(), PUSH_LIMIT: limiter(3, 60), REGISTER_LIMIT: limiter(2, 60) },
+    to = await makeAddress(e, { t: token, s: 0 }),
+    out = []
+  for (let i = 0; i < 5; i++)
+    out.push(
+      (
+        await handle(
+          post('/v1/push', { to: i % 2 ? to : await makeAddress(e, { t: token, s: 0 }), id }),
+          e,
+          okSend([]),
+        )
+      ).status,
+    )
+  assert.deepEqual(
+    out,
+    [200, 200, 200, 429, 429],
+    'a fresh address for the same phone does not get round it',
+  )
+  assert.deepEqual(
+    await Promise.all(
+      [1, 2, 3].map(
+        async () => (await handle(post('/v1/register', { token, env: 'production' }), e)).status,
+      ),
+    ),
+    [200, 200, 429],
+  )
+})
+test('the whole way over HTTP/2, and again after Apple hangs up', async () => {
+  const got = [],
+    apple = createServer()
+  apple.on('stream', (s, h) => {
+    let b = ''
+    s.on('data', d => {
+      b += d
+    })
+    s.on('end', () => {
+      got.push([h[':path'], h['apns-topic'], JSON.parse(b)])
+      s.respond({ ':status': 200 })
+      s.end()
+    })
+  })
+  const sessions = []
+  apple.on('session', s => sessions.push(s))
+  await new Promise(r => apple.listen(0, '127.0.0.1', r))
+  const send = http2Sender(() => `http://127.0.0.1:${apple.address().port}`),
+    s = await serve(env(), send, 0),
+    base = `http://127.0.0.1:${s.address().port}`
+  const j = (p, b) => fetch(base + p, { method: 'POST', body: JSON.stringify(b) })
+  const { address } = await (await j('/v1/register', { token, env: 'production' })).json()
+  assert.equal((await j('/v1/push', { to: address, id, data: 'QUJD' })).status, 200)
+  assert.equal(got[0][0], '/3/device/' + token)
+  sessions.forEach(x => x.destroy())
+  await new Promise(r => setTimeout(r, 100))
+  assert.equal((await j('/v1/push', { to: address, id, data: 'QUJD' })).status, 200)
+  assert.equal(got.length, 2)
+  assert.equal(
+    (
+      await fetch(base + '/v1/push', { method: 'POST', body: 'x'.repeat(20000) }).catch(() => ({
+        status: 413,
+      }))
+    ).status,
+    413,
+  )
+  send.close()
+  s.close()
+  apple.close()
+})
+test('strange requests cannot stop it or dodge the limits', async () => {
+  const s = await serve({ ...env(), REGISTER_LIMIT: limiter(2, 60) }, okSend([]), 0),
+    port = s.address().port
+  const raw = t =>
+    new Promise(ok => {
+      const c = connect(port, '127.0.0.1', () => c.end(t))
+      let o = ''
+      c.on('data', d => {
+        o += d
+      })
+      c.on('close', () => ok(o))
+      c.on('error', () => ok(o))
+    })
+  for (const t of [
+    'GET * HTTP/1.1\r\nHost: x\r\n\r\n',
+    'GET //[ HTTP/1.1\r\nHost: x\r\n\r\n',
+    'GET @:99999 HTTP/1.1\r\nHost: x\r\n\r\n',
+    'TRACE / HTTP/1.1\r\nHost: x\r\n\r\n',
+    'POST /v1/push HTTP/1.1\r\nHost: x\r\nContent-Length: 50\r\n\r\n{',
+    'nonsense\r\n\r\n',
+  ])
+    await raw(t)
+  assert.equal((await fetch(`http://127.0.0.1:${port}/`)).status, 200, 'still there')
+  const codes = []
+  for (const ip of ['1.1.1.1', '2.2.2.2', '3.3.3.3'])
+    codes.push(
+      (
+        await fetch(`http://127.0.0.1:${port}/v1/register`, {
+          method: 'POST',
+          headers: { 'x-forwarded-for': ip },
+          body: JSON.stringify({ token, env: 'production' }),
+        })
+      ).status,
+    )
+  assert.deepEqual(codes, [200, 200, 429], 'a made-up address is not believed')
+  s.close()
+})

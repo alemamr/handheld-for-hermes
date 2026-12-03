@@ -1,0 +1,382 @@
+import HandheldKit
+import SwiftUI
+
+struct TodayView: View {
+    @Environment(AppModel.self) private var app
+    @Environment(Router.self) private var router
+
+    var body: some View {
+        @Bindable var router = router
+        NavigationStack(path: $router.todayPath) {
+            List {
+                FreeSection()
+                SummarySection()
+                WaitingSection()
+                RunningSection()
+                InboxSection()
+                LooseEndsSection()
+                BoardsStrip()
+                GoalsSection()
+                UpcomingSection()
+            }
+            .listStyle(.insetGrouped)
+            .navigationTitle(greeting)
+            .safeAreaInset(edge: .bottom, spacing: 0) { ConnectionBar() }
+            .refreshable { await app.refreshAll() }
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    Button("Playbooks", systemImage: "bolt") { router.playbooks = true }
+                }
+                ToolbarItem(placement: .primaryAction) {
+                    Button("New chat", systemImage: "square.and.pencil") { app.newChat() }
+                }
+            }
+            .navigationDestination(for: String.self) { r in
+                switch r {
+                case "momentum": MomentumView()
+                case "loose": LooseEndsList()
+                case "brief": BriefView()
+                case "goals": GoalsView()
+                case "privacy": PrivacyView()
+                default: InboxList()
+                }
+            }
+        }
+    }
+
+    private var greeting: String {
+        switch Calendar.current.component(.hour, from: .now) {
+        case 5..<12: "Good morning"
+        case 12..<18: "Good afternoon"
+        default: "Good evening"
+        }
+    }
+}
+
+private struct SummarySection: View {
+    @Environment(ProModel.self) private var pro
+    @AppStorage(Prefs.progress) private var progress = true
+    @Environment(\.dynamicTypeSize) private var size
+    var body: some View {
+        Section {
+            NavigationLink(value: "brief") {
+                HStack(spacing: 14) {
+                    if !size.isAccessibilitySize {
+                        Image(systemName: "sun.horizon.fill")
+                            .font(.title3)
+                            .foregroundStyle(.orange)
+                            .frame(width: 44)
+                            .accessibilityHidden(true)
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Your brief")
+                            .font(.headline)
+                        Text(pro.brief.headline)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(3)
+                    }
+                }
+                .accessibilityElement(children: .combine)
+            }
+            if progress { NavigationLink(value: "momentum") { MomentumCard() } }
+        }
+    }
+}
+
+private struct GoalsSection: View {
+    @Environment(ProModel.self) private var pro
+    var body: some View {
+        let g = pro.usableGoals
+        if !g.isEmpty {
+            Section("Goals") {
+                ForEach(g.prefix(3)) { GoalRow(goal: $0) }
+                if g.count > 3 { NavigationLink(value: "goals") { Text("All goals") } }
+            }
+        }
+    }
+}
+
+private struct WaitingSection: View {
+    @Environment(AppModel.self) private var app
+    var body: some View {
+        let waiting = app.waitingStores
+        if !waiting.isEmpty {
+            Section("Needs you") {
+                ForEach(waiting) { s in
+                    Button {
+                        app.openChat(s.id)
+                    } label: {
+                        Label {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(s.title).font(.headline).lineLimit(1)
+                                Text(summary(s.transcript.prompts.first))
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(2)
+                            }
+                        } icon: {
+                            Image(systemName: "hand.raised.fill").foregroundStyle(.orange)
+                        }
+                    }
+                    .tint(.primary)
+                }
+            }
+        }
+    }
+
+    private func summary(_ p: PendingPrompt?) -> String {
+        switch p?.kind {
+        case .approval(let c, let r, _): r.isEmpty ? c : r
+        case .questions(let q): q.first?.text ?? "Hermes has a question"
+        case .secret: "Hermes needs a password"
+        case nil: ""
+        }
+    }
+}
+
+private struct RunningSection: View {
+    @Environment(AppModel.self) private var app
+    @Environment(ChatsModel.self) private var chats
+    var body: some View {
+        // What waits for an answer is listed above already.
+        let rows = chats.rows.filter { $0.isActive && app.openStore($0.id)?.transcript.prompts.isEmpty != false }
+        if !rows.isEmpty {
+            Section("Working now") {
+                ForEach(rows) { r in
+                    let live = app.openStore(r.id)?.transcript.live
+                    Button {
+                        app.openChat(r.id)
+                    } label: {
+                        HStack(spacing: 12) {
+                            if let k = live?.kind { WorkGlyph(kind: k, live: true) } else { ProgressView() }
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(r.title).font(.body).lineLimit(1)
+                                if let s = live?.text ?? (r.model.isEmpty ? nil : r.model) {
+                                    Text(s)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
+                            }
+                        }
+                        .accessibilityElement(children: .combine)
+                    }
+                    .tint(.primary)
+                }
+            }
+        }
+    }
+}
+
+private struct InboxSection: View {
+    @Environment(InboxModel.self) private var inbox
+    var body: some View {
+        let unread = inbox.unread
+        Section {
+            if unread.isEmpty {
+                Label("You’re all caught up", systemImage: "checkmark.circle").foregroundStyle(.secondary)
+            } else {
+                ForEach(unread.prefix(4)) { InboxRow(event: $0, unread: true) }
+            }
+            NavigationLink(value: "inbox") {
+                Text(unread.count > 4 ? "All results (\(unread.count) new)" : "All results")
+            }
+        } header: {
+            Text("New results")
+        }
+    }
+}
+
+struct InboxRow: View {
+    let event: InboxEvent
+    let unread: Bool
+    @Environment(AppModel.self) private var app
+    @Environment(\.dynamicTypeSize) private var size
+    var body: some View {
+        Button {
+            app.inbox.markRead(event)
+            if let s = event.sessionID { app.openChat(s) } else if let b = event.boardID { app.openBoard(b) }
+        } label: {
+            HStack(alignment: .top, spacing: 12) {
+                if !size.isAccessibilitySize {
+                    Image(systemName: icon.0)
+                        .foregroundStyle(icon.1)
+                        .font(.title3)
+                        .frame(width: 26)
+                        .accessibilityHidden(true)
+                }
+                VStack(alignment: .leading, spacing: 3) {
+                    TitleAndDate(title: event.title, date: event.date.relative, bold: unread)
+                    if !event.body.isEmpty {
+                        Text(event.body)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(3)
+                    }
+                }
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityValue(unread ? "Unread" : "")
+        }
+        .tint(.primary)
+        .swipeActions { if unread { Button("Read", systemImage: "checkmark") { app.inbox.markRead(event) } } }
+    }
+
+    private var icon: (String, Color) {
+        switch event.kind {
+        case .done: ("checkmark.circle.fill", .green)
+        case .failed: ("exclamationmark.triangle.fill", .red)
+        case .stopped: ("stop.circle.fill", .secondary)
+        case .approval: ("hand.raised.fill", .orange)
+        case .question: ("questionmark.bubble.fill", .orange)
+        case .cron: ("clock.fill", .blue)
+        case .board: ("square.grid.2x2.fill", .purple)
+        case .note: ("text.bubble.fill", .indigo)
+        case .test: ("bell.fill", .blue)
+        }
+    }
+}
+
+/// Side by side when it fits, stacked at the accessibility text sizes.
+struct TitleAndDate: View {
+    let title: String, date: String, bold: Bool
+    @Environment(\.dynamicTypeSize) private var size
+    var body: some View {
+        let layout =
+            size.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8))
+        layout {
+            Text(title)
+                .font(bold ? .headline : .body)
+                .lineLimit(size.isAccessibilitySize ? 3 : 1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Text(date).font(.caption).foregroundStyle(.secondary).fixedSize()
+        }
+    }
+}
+
+struct InboxList: View {
+    @Environment(InboxModel.self) private var inbox
+    @Environment(AppModel.self) private var app
+    var body: some View {
+        let all = inbox.events
+        List { ForEach(all) { InboxRow(event: $0, unread: inbox.isUnread($0)) } }
+            .overlay {
+                if all.isEmpty {
+                    ContentUnavailableView(
+                        "Nothing yet", systemImage: "tray",
+                        description: Text("Finished tasks, scheduled runs and board updates collect here."))
+                }
+            }
+            .navigationTitle("Results").navigationBarTitleDisplayMode(.inline)
+            .toolbar { if inbox.unreadCount > 0 { Button("Mark all read") { inbox.markAllRead() } } }
+            .refreshable { await app.refreshAll() }
+    }
+}
+
+private struct BoardsStrip: View {
+    @Environment(BoardsModel.self) private var boards
+    @Environment(Router.self) private var router
+    @Environment(AppModel.self) private var app
+    var body: some View {
+        let list = Array(boards.visible.prefix(6))
+        if !list.isEmpty {
+            Section("Boards") {
+                ScrollView(.horizontal) {
+                    HStack(spacing: 12) {
+                        ForEach(list) { b in
+                            Button {
+                                app.openBoard(b.id)
+                            } label: {
+                                BoardTile(board: b, changes: boards.changes[b.id]?.count ?? 0).frame(width: 220)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                }
+                .scrollIndicators(.hidden)
+                .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
+            }
+        }
+    }
+}
+
+private struct UpcomingSection: View {
+    @Environment(AutomationsModel.self) private var automations
+    @Environment(Router.self) private var router
+    var body: some View {
+        let next = Array(automations.upcoming.prefix(3))
+        let bad = automations.failing
+        if !next.isEmpty || !bad.isEmpty {
+            Section("Automations") {
+                ForEach(bad) { j in
+                    Button {
+                        router.tab = .automations
+                    } label: {
+                        Label("“\(j.name)” is failing", systemImage: "exclamationmark.triangle.fill").foregroundStyle(
+                            .red)
+                    }
+                }
+                ForEach(next) { j in
+                    Button {
+                        router.tab = .automations
+                    } label: {
+                        LabeledContent {
+                            Text(j.nextRun!, format: .relative(presentation: .named))
+                        } label: {
+                            Label(j.name, systemImage: "clock").lineLimit(1)
+                        }
+                    }
+                    .tint(.primary)
+                }
+            }
+        }
+    }
+}
+
+/// Says in good time that the free months are ending, and once that they have. Never in between.
+private struct FreeSection: View {
+    @Environment(Shop.self) private var shop
+    @Environment(Router.self) private var router
+    @AppStorage(Prefs.sawFreeEnd) private var sawEnd = ""
+
+    private var left: Int? { shop.isFree && !shop.hasBought ? shop.free?.daysLeft() : nil }
+    private var ended: Bool {
+        guard let f = shop.free else { return false }
+        return shop.known && !shop.isPro && Date.now.timeIntervalSince(f.end) < 60 * 86400
+    }
+
+    var body: some View {
+        if let left, left <= 7, sawEnd != "soon" {
+            card(
+                left == 1 ? "Pro is free until tomorrow" : "Pro is free for \(left) more days",
+                "Then chat, approvals and alerts stay free, and nothing you made is deleted.", "gift.fill", "soon")
+        } else if ended, sawEnd != "ended" {
+            card(
+                "Your free months of Pro are over",
+                "You weren’t charged. Everything you made is still here; two boards and the rest of the free app keep working.",
+                "heart.fill", "ended")
+        }
+    }
+
+    private func card(_ title: String, _ text: String, _ symbol: String, _ state: String) -> some View {
+        Section {
+            Label {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.headline)
+                    Text(text).font(.subheadline).foregroundStyle(.secondary)
+                }
+            } icon: {
+                Image(systemName: symbol).foregroundStyle(.tint)
+            }
+            Button("See the choices") {
+                sawEnd = state
+                router.showingPaywall = true
+            }
+            Button("OK") { sawEnd = state }
+        }
+    }
+}

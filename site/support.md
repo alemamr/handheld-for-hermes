@@ -1,0 +1,33 @@
+# Support
+
+## It can't connect
+
+Open Handheld and tap **Fix**. It names the problem, says what to do and reconnects by itself. The usual ones:
+
+- **Tailscale is off on this iPhone.** Open Tailscale and switch it on. Both devices need the same Tailscale account.
+- **Your computer isn't answering.** Wake it. A closed laptop is asleep.
+- **Hermes isn't running.** On the computer, run `hermes gateway start`.
+
+On the computer, `hermes handheld check` says what works and what doesn't, and changes nothing.
+
+## The code won't scan
+
+Each code works once and lasts about two minutes. Run `hermes handheld` again for a new one, or use *Copy the code* under it and *Paste code* in the app.
+
+## Alerts don't arrive
+
+In Handheld, open Settings, Notifications, and send a test. If it doesn't arrive, check iOS Settings, Notifications, Handheld, and any Focus you have on. Nothing is lost meanwhile: every result is also under Today.
+
+## Purchases
+
+**Restore** them in Settings, Handheld Pro. **Cancel** in iOS Settings, your name, Subscriptions. **Refunds** are handled by Apple at [reportaproblem.apple.com](https://reportaproblem.apple.com). Deleting the app doesn't cancel a subscription. If Pro ends, nothing of yours is deleted.
+
+## Remove everything
+
+In the app: Settings, *Where your data goes*, *Erase everything on this iPhone*. On the computer: `hermes plugins remove handheld-push`. To end every sign-in: `hermes dashboard password`.
+
+## Report a problem
+
+In the app: Settings, *Report a problem*. You see the whole report before you send it.
+
+<!--if contact-->Write to [{{contact}}](mailto:{{contact}}). <!--end--><!--if repo-->Report a bug at [github.com/{{repo}}](https://github.com/{{repo}}/issues).<!--end--> Please leave out passwords, pairing codes and the contents of your chats.

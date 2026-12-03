@@ -1,0 +1,212 @@
+// Passes locked alerts from a customer's own computer to Apple. It keeps nothing: the "address" a phone gets is its own
+// push token, encrypted so only this relay can open it. The alert inside is encrypted with a key only the phone and the
+// customer's computer have.
+const enc = new TextEncoder(),
+  dec = new TextDecoder()
+const b64u = b => {
+  let s = ''
+  for (const x of new Uint8Array(b)) s += String.fromCharCode(x)
+  return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+}
+const unb64u = s =>
+  Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0))
+const json = (status, o) =>
+  new Response(JSON.stringify(o), {
+    status,
+    headers: { 'content-type': 'application/json', 'cache-control': 'no-store' },
+  })
+const MAX = 8192
+
+async function sealKey(secret) {
+  if (!secret || secret.length < 32) throw new Error('RELAY_SECRET must be at least 32 characters')
+  const k = await crypto.subtle.importKey('raw', enc.encode(secret), 'HKDF', false, ['deriveKey'])
+  return crypto.subtle.deriveKey(
+    { name: 'HKDF', hash: 'SHA-256', salt: enc.encode('handheld'), info: enc.encode('address-1') },
+    k,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['encrypt', 'decrypt'],
+  )
+}
+export async function makeAddress(env, device) {
+  const iv = crypto.getRandomValues(new Uint8Array(12))
+  const c = new Uint8Array(
+    await crypto.subtle.encrypt(
+      { name: 'AES-GCM', iv },
+      await sealKey(env.RELAY_SECRET),
+      enc.encode(JSON.stringify(device)),
+    ),
+  )
+  const out = new Uint8Array(13 + c.length)
+  out[0] = 1
+  out.set(iv, 1)
+  out.set(c, 13)
+  return b64u(out)
+}
+export async function openAddress(env, address) {
+  try {
+    const b = unb64u(address)
+    if (b[0] !== 1) return null
+    return JSON.parse(
+      dec.decode(
+        await crypto.subtle.decrypt(
+          { name: 'AES-GCM', iv: b.slice(1, 13) },
+          await sealKey(env.RELAY_SECRET),
+          b.slice(13),
+        ),
+      ),
+    )
+  } catch {
+    return null
+  }
+}
+
+let jwt = null
+export async function providerToken(env, now = Date.now()) {
+  if (jwt && jwt.kid === env.APNS_KEY_ID && now - jwt.at < 40 * 60_000) return jwt.token
+  const pem = env.APNS_KEY.replace(/-----[^-]+-----/g, '').replace(/\s+/g, '')
+  const key = await crypto.subtle.importKey(
+    'pkcs8',
+    Uint8Array.from(atob(pem), c => c.charCodeAt(0)),
+    { name: 'ECDSA', namedCurve: 'P-256' },
+    false,
+    ['sign'],
+  )
+  const head =
+    b64u(enc.encode(JSON.stringify({ alg: 'ES256', kid: env.APNS_KEY_ID }))) +
+    '.' +
+    b64u(enc.encode(JSON.stringify({ iss: env.APNS_TEAM_ID, iat: Math.floor(now / 1000) })))
+  const sig = await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, key, enc.encode(head))
+  jwt = { at: now, kid: env.APNS_KEY_ID, token: head + '.' + b64u(sig) }
+  return jwt.token
+}
+export function forgetToken() {
+  jwt = null
+}
+
+async function body(req) {
+  if (Number(req.headers.get('content-length') || 0) > MAX) return null
+  const parts = []
+  let size = 0
+  for await (const p of req.body || []) {
+    size += p.length
+    if (size > MAX) return null
+    parts.push(p)
+  }
+  const all = new Uint8Array(size)
+  let at = 0
+  for (const p of parts) {
+    all.set(p, at)
+    at += p.length
+  }
+  try {
+    const t = dec.decode(all)
+    const v = JSON.parse(t)
+    return v && typeof v === 'object' && !Array.isArray(v) ? v : null
+  } catch {
+    return null
+  }
+}
+async function hash(s) {
+  return b64u(await crypto.subtle.digest('SHA-256', enc.encode(s))).slice(0, 22)
+}
+/// true when there is room. Without a limiter configured nothing is refused.
+async function room(limiter, key) {
+  return limiter ? (await limiter.limit({ key })).success : true
+}
+
+async function register(req, env) {
+  if (!(await room(env.REGISTER_LIMIT, 'r' + (req.headers.get('cf-connecting-ip') || ''))))
+    return json(429, { error: 'slow down' })
+  const v = await body(req)
+  if (!v || typeof v.token !== 'string' || !/^[0-9a-f]{64,200}$/.test(v.token))
+    return json(400, { error: 'bad token' })
+  const sandbox = v.env === 'sandbox'
+  if (v.env !== 'production' && !(sandbox && env.ALLOW_SANDBOX === '1'))
+    return json(400, { error: 'bad environment' })
+  return json(200, {
+    address: await makeAddress(env, {
+      t: v.token,
+      s: sandbox ? 1 : 0,
+      n: Math.floor(Date.now() / 1000),
+    }),
+  })
+}
+
+async function push(req, env, send) {
+  const v = await body(req)
+  if (
+    !v ||
+    typeof v.to !== 'string' ||
+    v.to.length > 600 ||
+    typeof v.id !== 'string' ||
+    !/^[A-Za-z0-9-]{8,64}$/.test(v.id)
+  )
+    return json(400, { error: 'bad request' })
+  if (
+    v.data !== undefined &&
+    (typeof v.data !== 'string' || v.data.length > 3000 || !/^[A-Za-z0-9+/=_-]*$/.test(v.data))
+  )
+    return json(400, { error: 'bad data' })
+  const d = await openAddress(env, v.to)
+  if (!d) return json(410, { error: 'unknown address' })
+  if (!(await room(env.PUSH_LIMIT, 'p' + (await hash(d.t)))))
+    return json(429, { error: 'too many alerts' })
+  const ttl = Math.floor(Math.min(86400, Math.max(60, Number(v.ttl) || 86400)))
+  const payload = JSON.stringify({
+    // Shown only if the phone can't unlock the real alert.
+    aps: {
+      alert: { title: 'Hermes', body: 'Open Handheld to see what’s new.' },
+      sound: 'default',
+      'mutable-content': 1,
+      'interruption-level': v.urgent === true ? 'time-sensitive' : 'active',
+    },
+    event: v.id,
+    ...(v.data ? { e: v.data } : {}),
+  })
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const r = await send(
+      d.s ? 'api.sandbox.push.apple.com' : 'api.push.apple.com',
+      d.t,
+      {
+        authorization: 'bearer ' + (await providerToken(env)),
+        'apns-topic': env.APNS_TOPIC,
+        'apns-push-type': 'alert',
+        'apns-priority': '10',
+        'apns-collapse-id': v.id,
+        'apns-expiration': String(Math.floor(Date.now() / 1000) + ttl),
+      },
+      payload,
+    )
+    if (r.status === 200) return json(200, { ok: true })
+    const why = r.reason || ''
+    if (r.status === 403 && /ProviderToken/.test(why) && attempt === 0) {
+      forgetToken()
+      continue
+    }
+    if (
+      r.status === 410 ||
+      ['BadDeviceToken', 'DeviceTokenNotForTopic', 'Unregistered', 'ExpiredToken'].includes(why)
+    )
+      return json(410, { error: 'this app install no longer accepts alerts' })
+    if (r.status === 429) return json(429, { error: 'too many alerts' })
+    return json(503, {
+      error: 'Apple answered ' + r.status + (why ? ' ' + String(why).slice(0, 60) : ''),
+    })
+  }
+}
+
+export async function handle(req, env, send) {
+  try {
+    const u = new URL(req.url)
+    if (req.method === 'GET' && u.pathname === '/')
+      return json(200, { service: 'handheld-relay', version: 1 })
+    if (req.method !== 'POST') return json(404, { error: 'not found' })
+    if (u.pathname === '/v1/register') return await register(req, env)
+    if (u.pathname === '/v1/push') return await push(req, env, send)
+    return json(404, { error: 'not found' })
+  } catch {
+    // Nothing is written down, not even that it failed. The computer that sent this tries again.
+    return json(503, { error: 'temporarily unavailable' })
+  }
+}

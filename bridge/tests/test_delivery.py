@@ -1,0 +1,257 @@
+import importlib.util
+import json
+import os
+import pathlib
+import tempfile
+import threading
+import time
+import unittest
+from datetime import datetime, timezone
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from unittest import mock
+
+os.environ["HERMES_HOME"] = tempfile.mkdtemp()
+spec = importlib.util.spec_from_file_location("delivery", pathlib.Path(__file__).parents[1] / "handheld-push/delivery.py")
+D = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(D)
+D.home = lambda: pathlib.Path(os.environ["HERMES_HOME"])
+got, fail = [], [0]
+
+
+class H(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if fail[0]:
+            fail[0] -= 1
+            self.send_response(503)
+        else:
+            got.append(body)
+            self.send_response(200)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+
+srv = HTTPServer(("127.0.0.1", 0), H)
+threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+
+def device(**k):
+    return {"ntfy": {"enabled": True, "server": f"http://127.0.0.1:{srv.server_port}", "topic": "handheld-abcdefgh1234", "contents": True}, "kinds": {}, "preview": True, "timezone": "UTC", **k}
+
+
+class T(unittest.TestCase):
+    def setUp(self):
+        got.clear()
+        fail[0] = 0
+        for p in D.root().rglob("*"):
+            if p.is_file():
+                p.unlink()
+
+    def add(self, name="phone", **k):
+        (D.root() / "devices" / f"{name}.json").write_text(json.dumps(device(**k)))
+
+    def spool(self):
+        return list((D.root() / "spool").glob("*.json"))
+
+    def test_logs_then_sends_once(self):
+        self.add()
+        D.record({"kind": "done", "title": "T", "body": "B", "session_id": "local-1/2"})
+        self.assertEqual(len((D.root() / "inbox.jsonl").read_text().splitlines()), 1)
+        D.process_spool()
+        D.process_spool()
+        self.assertEqual(len(got), 1)
+        self.assertEqual(got[0]["click"], "handheldforhermes://session/local-1%2F2")
+        self.assertFalse(self.spool())
+
+    def test_retries_until_it_works(self):
+        self.add()
+        fail[0] = 2
+        D.record({"kind": "done", "title": "T", "body": "B"})
+        D.process_spool()
+        self.assertEqual(len(got), 0)
+        self.assertEqual(len(self.spool()), 1)
+        D.process_spool()
+        self.assertEqual(fail[0], 1, "must wait for the backoff")
+        D.process_spool(time.time() + 6)
+        D.process_spool(time.time() + 60)
+        self.assertEqual(len(got), 1)
+        self.assertFalse(self.spool())
+
+    def test_one_broken_device_does_not_resend_to_the_other(self):
+        self.add("a")
+        self.add("b", ntfy={"enabled": True, "server": "http://127.0.0.1:1", "topic": "handheld-abcdefgh1234"})
+        D.record({"kind": "done", "title": "T", "body": "B"})
+        D.process_spool()
+        D.process_spool(time.time() + 100)
+        self.assertEqual(len(got), 1)
+
+    def test_stale_approvals_are_dropped(self):
+        self.add(ntfy={"enabled": True, "server": "http://127.0.0.1:1", "topic": "handheld-abcdefgh1234"})
+        D.record({"kind": "approval", "title": "T", "body": "B"})
+        D.process_spool()
+        D.process_spool(time.time() + 700)
+        self.assertFalse(self.spool())
+
+    def test_survives_restart_and_garbage(self):
+        self.add()
+        D.record({"kind": "done", "title": "T", "body": "B"})
+        (D.root() / "spool/bad.json").write_text("{oops")
+        (D.root() / "devices/bad.json").write_text("nope")
+        D.process_spool()
+        self.assertEqual(len(got), 1)
+        self.assertFalse(self.spool())
+
+    def test_preferences(self):
+        noon, night = datetime(2026, 1, 1, 12, tzinfo=timezone.utc), datetime(2026, 1, 1, 2, tzinfo=timezone.utc)
+        d = device(quiet={"from": 23, "to": 7}, min_seconds=30, kinds={"cron": False})
+        self.assertTrue(D.wants(d, {"kind": "done", "seconds": 40}, noon))
+        self.assertFalse(D.wants(d, {"kind": "done", "seconds": 40}, night))
+        self.assertFalse(D.wants(d, {"kind": "done", "seconds": 5}, noon))
+        self.assertFalse(D.wants(d, {"kind": "cron"}, noon))
+        self.assertTrue(D.wants(d, {"kind": "approval"}, night))
+        self.assertFalse(D.wants(device(kinds={"approval": False}), {"kind": "question"}, noon))
+
+    def test_previews_off_hides_content(self):
+        self.add(preview=False)
+        D.record({"kind": "done", "title": "Secret", "body": "private"})
+        D.process_spool()
+        self.assertNotIn("Secret", json.dumps(got))
+        self.assertNotIn("private", json.dumps(got))
+
+    def test_refuses_plain_http_and_bad_topics(self):
+        for n in ({"enabled": True, "server": "http://example.com", "topic": "handheld-abcdefgh1234"}, {"enabled": True, "server": "https://ntfy.sh", "topic": "../x"}):
+            with self.assertRaises(ValueError):
+                D.send_ntfy(device(ntfy=n), {"kind": "test", "id": "1"})
+
+    def test_test_button(self):
+        self.add()
+        rid = "0" * 8 + "-0000-0000-0000-" + "0" * 12
+        (D.root() / f"requests/{rid}.json").write_text('{"type":"test","device":"phone"}')
+        (D.root() / "requests/not-an-id.json").write_text("{}")
+        D.process_requests()
+        self.assertEqual(json.loads((D.root() / f"requests/{rid}.result").read_text())["ok"], True)
+        self.assertEqual(len(got), 1)
+
+    def test_apns_request(self):
+        (D.root() / "apns.json").write_text(json.dumps({"key_path": "x", "key_id": "K", "team_id": "T"}))
+        d = device(apns={"token": "ab" * 32, "environment": "sandbox", "topic": "app.handheldforhermes.ios"})
+        e = {"id": "e1", "kind": "approval", "title": 'say "hi"', "body": "a\nb", "session_id": "s", "prompt_id": "p", "generation": 3}
+        with mock.patch.object(D, "_apns_token", return_value="JWT"), mock.patch.object(D.subprocess, "run") as run:
+            run.return_value = mock.Mock(stdout="\n200")
+            D.send(d, e)
+            self.assertEqual(run.call_args[0][0], ["/usr/bin/curl", "-K", "-"])
+            self.assertIn("api.sandbox.push.apple.com", run.call_args[1]["input"])
+            self.assertEqual(got, [], "ntfy is only the fallback")
+            run.return_value = mock.Mock(stdout='{"reason":"Unregistered"}\n410')
+            D.send(d, e)
+            self.assertEqual(len(got), 1)
+        p = D.apns_payload(d, e)
+        self.assertEqual((p["prompt"], p["generation"], p["aps"]["category"]), ("p", 3, "approval"))
+
+    def test_log_is_trimmed(self):
+        with mock.patch.object(D, "LOG_MAX", 2000), mock.patch.object(D, "LOG_KEEP", 3):
+            for i in range(40):
+                D.record({"kind": "done", "title": str(i), "body": "x" * 50})
+        lines = (D.root() / "inbox.jsonl").read_text().splitlines()
+        self.assertLess(len(lines), 20)
+        self.assertEqual(json.loads(lines[-1])["title"], "39")
+
+    def test_concurrent_records(self):
+        ts = [threading.Thread(target=lambda: [D.record({"kind": "done", "title": "t", "body": "é" * 500}) for _ in range(10)]) for _ in range(8)]
+        [t.start() for t in ts]
+        [t.join() for t in ts]
+        self.assertEqual(len([json.loads(x) for x in (D.root() / "inbox.jsonl").read_text().splitlines()]), 80)
+
+    def test_text(self):
+        self.assertEqual(D.plain("# Hi\n\n**bold** [a](http://x)\n\n|a|b|\n|---|---|\n|1|2|\n```py\ncode\n```"), "Hi bold a a b 1 2")
+        self.assertEqual(D.headline("Update my “Job search” dashboard at ~/x", False), "Job search")
+        self.assertEqual(D.headline("", True), "Automation finished")
+
+    def relay(self, **k):
+        return {"url": f"http://127.0.0.1:{srv.server_port}", "address": "addr", **k}
+
+    def test_relay_gets_only_a_locked_alert(self):
+        self.add(ntfy={"enabled": False}, relay=self.relay())
+        D.record({"kind": "approval", "title": "Approval needed", "body": "rm -rf secret", "session_id": "s1", "prompt_id": "p1", "generation": 3})
+        with mock.patch.object(D, "seal", lambda d, e: "QUJD"):
+            D.process_spool()
+        self.assertEqual(sorted(got[0]), ["data", "id", "to", "ttl", "urgent"])
+        self.assertEqual(got[0]["to"], "addr")
+        self.assertTrue(got[0]["urgent"])
+        self.assertEqual(got[0]["ttl"], 600)
+        self.assertNotIn("secret", json.dumps(got[0]))
+        self.assertFalse(self.spool())
+
+    def test_what_cannot_be_locked_says_nothing(self):
+        self.add(ntfy={"enabled": False}, relay=self.relay())  # no key
+        D.record({"kind": "done", "title": "SECRET", "body": "SECRET"})
+        D.process_spool()
+        self.assertNotIn("data", got[0])
+        self.assertNotIn("SECRET", json.dumps(got[0]))
+
+        def no(d, e):
+            raise ImportError()
+        with mock.patch.object(D, "seal", no):
+            self.assertNotIn("SECRET", json.dumps(D.apns_payload({"alert_key": "x"}, {"id": "e", "kind": "done", "title": "SECRET", "body": "SECRET"})))
+        with mock.patch.object(D, "seal", lambda d, e: "QUJD"):
+            p = D.apns_payload({"alert_key": "x"}, {"id": "e", "kind": "approval", "title": "SECRET", "body": "SECRET", "session_id": "SECRET"})
+        self.assertNotIn("SECRET", json.dumps(p))
+        self.assertEqual(p["e"], "QUJD")
+
+    def test_ntfy_says_nothing_unless_asked(self):
+        self.add(ntfy={**device()["ntfy"], "contents": False})
+        D.record({"kind": "approval", "title": "SECRET", "body": "SECRET", "session_id": "SECRET"})
+        D.process_spool()
+        self.assertNotIn("SECRET", json.dumps(got[0]))
+        self.assertEqual(got[0]["title"], "Approval needed")
+
+    def test_a_phone_that_is_gone_is_not_retried(self):
+        self.add(ntfy={"enabled": False}, relay=self.relay())
+
+        def gone(*a):
+            raise D.Gone("x")
+        with mock.patch.object(D, "send_relay", gone):
+            D.record({"kind": "done", "title": "T", "body": "B"})
+            D.process_spool()
+        self.assertFalse(self.spool())
+
+    def test_ntfy_takes_over_when_the_relay_is_down(self):
+        self.add(relay=self.relay(url="http://127.0.0.1:1"))
+        D.record({"kind": "done", "title": "T", "body": "B"})
+        D.process_spool()
+        self.assertEqual(len(got), 1)
+        self.assertFalse(self.spool())
+
+    def test_relay_must_be_secure(self):
+        for u in ("http://relay.example", "ftp://x", "", "https://"):
+            with self.assertRaises(ValueError):
+                D.send_relay({"relay": self.relay(url=u)}, {"id": "e", "kind": "done"})
+
+    def test_the_log_forgets(self):
+        D.record({"kind": "done", "title": "old", "body": "", "ts": "2020-01-01T00:00:00+00:00"})
+        D.record({"kind": "done", "title": "new", "body": ""})
+        (D.root() / "watch").mkdir(exist_ok=True)
+        (D.root() / "watch" / "gone.json").write_text("{}")
+        with open(D.root() / "inbox.jsonl", "a") as f:
+            f.write("torn{\n")
+        D.tidy()
+        t = (D.root() / "inbox.jsonl").read_text()
+        self.assertIn("new", t)
+        self.assertNotIn("old", t)
+        self.assertNotIn("torn", t)
+        self.assertFalse((D.root() / "watch" / "gone.json").exists())
+        self.assertEqual((D.root() / "inbox.jsonl").stat().st_mode & 0o777, 0o600)
+
+    def test_nothing_personal_reaches_the_log(self):
+        self.add(relay=self.relay(url="http://127.0.0.1:1/SECRET"), ntfy={"enabled": True, "server": "http://127.0.0.1:1", "topic": "handheld-SECRETSECRET"})
+        with self.assertLogs("hermes_plugins.handheld_push", "DEBUG") as c:
+            D.record({"kind": "done", "title": "SECRET", "body": "SECRET", "session_id": "SECRET"})
+            D.process_spool()
+        self.assertNotIn("SECRET", "\n".join(c.output))
+        self.assertEqual((D.root() / "devices" / "phone.json").stat().st_mode & 0o777, 0o600)
+
+
+unittest.main(verbosity=1)

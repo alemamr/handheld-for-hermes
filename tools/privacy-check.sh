@@ -1,0 +1,31 @@
+#!/bin/sh
+# Fails if anything in the project could track, log or phone home. Runs in CI on every change, so the promise can't quietly break.
+cd "$(dirname "$0")/.." || exit 1
+bad=0
+fail() { echo "✗ $1"; [ -z "$2" ] || echo "$2" | head -8 | sed 's/^/    /'; bad=1; }
+none() { r=$(eval "$2" 2>/dev/null); [ -z "$r" ] && echo "✓ $1" || fail "$1" "$r"; }
+APP="App Share Notify Shared Widgets HandheldKit/Sources"
+
+none "No third-party packages" "grep -nE '\\.package\\(' HandheldKit/Package.swift"
+none "No analytics, crash-reporting or advertising code" "grep -rniE 'firebase|crashlytics|\\bsentry\\b|mixpanel|amplitude|segment\\.(io|com)|appsflyer|adjust\\.com|datadog|bugsnag|posthog|telemetrydeck|AdServices|AppTrackingTransparency|ASIdentifierManager|SKAdNetwork|MXMetricManager' $APP bridge/handheld-push relay/*.mjs | grep -v 'test.mjs'"
+none "No logging in the app" "grep -rnE '(^|[^A-Za-z.])(print|debugPrint|dump|NSLog|os_log)\\(|Logger\\(|OSLog' $APP --include=*.swift"
+none "No logging in the relay" "grep -nE 'console\\.(log|error|warn|info|debug)' relay/core.mjs relay/worker.mjs"
+grep -qE '^enabled = false' relay/wrangler.toml && echo "✓ Relay request logging is off" || fail "Relay request logging is off"
+none "The plugin never logs text or tracebacks" "grep -nE 'exc_info|_LOG\\.[a-z]+\\([^)]*(body|title|answer|command|user_message)' bridge/handheld-push/*.py"
+none "No web views or remote images" "grep -rnE 'WKWebView|SFSafariViewController|AsyncImage' $APP --include=*.swift"
+none "No shared network session, cookies or caches" "grep -rnE 'URLSession\\.shared|URLSessionConfiguration\\.default|HTTPCookieStorage' $APP --include=*.swift"
+for f in $(grep -rlE 'URLSession\(configuration' $APP --include=*.swift); do grep -q 'ConnectionLedger' "$f" || fail "Every connection is listed in the app" "$f"; done
+# The project's own website, only where its links are written.
+SITE=$(sed -n 's#.*"site": "\(https://[a-zA-Z0-9.-]*\).*#\1#p' Config/public.json)
+none "Only expected addresses" "grep -roE 'https?://[a-zA-Z0-9.-]+\\.[a-z]+' $APP --include=*.swift | grep -vxF 'App/Support/Links.swift:${SITE:-none}' | sed -E 's#^[^:]*:##' | sort -u | grep -vE '^https://(hermes-agent\\.nousresearch\\.com|apps\\.apple\\.com|www\\.apple\\.com|ntfy\\.sh|github\\.com|([a-z]+\\.)?example\\.com|your-mac\\.tailnet\\.ts\\.net)\$|^http://127\\.0\\.0\\.1'"
+none "Dictation stays on the device" "grep -rn 'requiresOnDeviceRecognition' App --include=*.swift | grep -v '= true'"
+python3 - <<'P' && echo "✓ Privacy manifest: nothing collected, no tracking" || { echo "✗ Privacy manifest"; bad=1; }
+import plistlib,sys
+p=plistlib.load(open("App/PrivacyInfo.xcprivacy","rb")); sys.exit(bool(p["NSPrivacyTracking"] or p["NSPrivacyTrackingDomains"] or p["NSPrivacyCollectedDataTypes"]))
+P
+none "No personal details in the project" "git ls-files -z | xargs -0 grep -lE '/Users/[a-z]+/|@privaterelay|tail[0-9a-f]{6}\\.ts\\.net' 2>/dev/null | grep -v privacy-check"
+none "No keys or secrets in the project" "git ls-files -z | xargs -0 grep -lE 'BEGIN (EC )?PRIVATE KEY-----[A-Za-z0-9]|AuthKey_[A-Z0-9]{10}\\.p8' 2>/dev/null"
+if [ -n "$1" ]; then # a built Handheld.app: what it really links
+  for b in "$1/Handheld" "$1"/PlugIns/*.appex/Handheld*; do [ -f "$b" ] && none "Only Apple frameworks in $(basename "$b")" "otool -L '$b' | grep compatibility | awk '{print \$1}' | grep -vE '^(/System/Library/|/usr/lib/)'"; done
+fi
+[ $bad = 0 ] && echo "Privacy check passed." || { echo "Privacy check FAILED."; exit 1; }

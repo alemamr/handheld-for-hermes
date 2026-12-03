@@ -1,0 +1,228 @@
+import XCTest
+
+/// Whole journeys through the app, and a lot of careless tapping.
+@MainActor final class FlowTests: XCTestCase {
+    private func launch(demo: Bool, _ environment: [String: String] = [:]) -> XCUIApplication {
+        let a = XCUIApplication()
+        a.launchArguments = ["-installed", "YES", "-demo", demo ? "YES" : "NO"] + (demo ? [] : ["-agreed", "NO"])
+        a.launchEnvironment = environment.merging(["HANDHELD_CLEAN": "1"]) { $1 }
+        a.launch()
+        return a
+    }
+
+    private func audit(_ a: XCUIApplication, _ name: String) throws {
+        var problems: [String] = []
+        try a.performAccessibilityAudit(for: [.dynamicType, .sufficientElementDescription, .hitRegion, .trait]) { i in
+            let type = i.element?.elementType
+            if type == .navigationBar || type == .keyboard || i.compactDescription.contains("partially unsupported") {
+                return true
+            }
+            problems.append("\(name): \(i.compactDescription) [\(i.element?.label.prefix(50) ?? "")]")
+            return true
+        }
+        XCTAssertEqual(problems, [])
+    }
+
+    func testAgreesBeforeSettingUp() throws {
+        let a = launch(demo: false)
+        XCTAssertTrue(a.buttons["Get started"].waitForExistence(timeout: 15))
+        a.buttons["Get started"].tap()
+        XCTAssertTrue(a.staticTexts["Where what you send goes"].waitForExistence(timeout: 5))
+        XCTAssertFalse(a.staticTexts["Step 1 of 3"].exists)
+        try audit(a, "Consent")
+        a.buttons["Agree and continue"].tap()
+        XCTAssertTrue(a.staticTexts["Step 1 of 3"].waitForExistence(timeout: 5))
+    }
+
+    func testReportsAProblem() throws {
+        let a = launch(demo: true)
+        XCTAssertTrue(a.tabBars.buttons["Settings"].waitForExistence(timeout: 15))
+        a.tabBars.buttons["Settings"].tap()
+        let report = a.buttons["Report a problem"].firstMatch
+        for _ in 0..<8 where !report.isHittable { a.swipeUp() }
+        report.tap()
+        XCTAssertTrue(a.navigationBars["Report a problem"].waitForExistence(timeout: 5))
+        let copy = a.buttons["Copy the report"].firstMatch
+        for _ in 0..<4 where !copy.exists { a.swipeUp() }
+        XCTAssertFalse(copy.isEnabled, "an empty report can’t be sent")
+        for _ in 0..<4 { a.swipeDown(velocity: .slow) }
+        if !a.navigationBars["Report a problem"].exists { return XCTFail("the sheet closed while scrolling") }
+        try audit(a, "Report")
+        let box = a.descendants(matching: .any).matching(
+            NSPredicate(
+                format: "elementType IN %@",
+                [XCUIElement.ElementType.textView.rawValue, XCUIElement.ElementType.textField.rawValue])
+        ).firstMatch
+        box.tap()
+        box.typeText("The board stopped updating")
+        a.swipeUp()
+        for _ in 0..<4 where !copy.isHittable { a.swipeUp() }
+        XCTAssertTrue(copy.isEnabled)
+        copy.tap()
+        XCTAssertTrue(a.buttons["Copied"].waitForExistence(timeout: 3))
+        a.buttons["Close"].firstMatch.tap()
+        XCTAssertTrue(a.navigationBars["Settings"].waitForExistence(timeout: 5))
+    }
+
+    func testSendsMessagesInOrder() throws {
+        let a = launch(demo: true)
+        XCTAssertTrue(a.tabBars.buttons["Chats"].waitForExistence(timeout: 15))
+        a.tabBars.buttons["Chats"].tap()
+        a.buttons["New chat"].firstMatch.tap()
+        let box = a.textViews.firstMatch.exists ? a.textViews.firstMatch : a.textFields["Message Hermes"].firstMatch
+        XCTAssertTrue(box.waitForExistence(timeout: 5))
+        for n in 1...3 {
+            box.tap()
+            box.typeText("Message number \(n)")
+            a.buttons["Send"].firstMatch.tap()
+        }
+        let last = a.staticTexts["Message number 3"]
+        XCTAssertTrue(last.waitForExistence(timeout: 20))
+        let y = (1...3).map { a.staticTexts["Message number \($0)"].frame.minY }
+        XCTAssertEqual(y, y.sorted())
+    }
+
+    /// Hundreds of random taps, swipes, rotations and trips to the Home Screen. Seeded, so a failure can be repeated:
+    /// TEST_RUNNER_SEED=7 tools/uitest.sh FlowTests/testSurvivesCarelessTapping
+    func testSurvivesCarelessTapping() {
+        let a = launch(demo: true)
+        XCTAssertTrue(a.buttons["Today"].firstMatch.waitForExistence(timeout: 15))
+        var seed = ProcessInfo.processInfo.environment["SEED"].flatMap(UInt64.init) ?? 20_261_202
+        func random(_ n: Int) -> Int {
+            seed = seed &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            return Int((seed >> 33) % UInt64(n))
+        }
+        let device = XCUIDevice.shared
+        for step in 0..<250 {
+            switch random(20) {
+            case 0: a.swipeUp(velocity: .fast)
+            case 1: a.swipeDown(velocity: .fast)
+            case 2: a.swipeRight()
+            case 3: device.orientation = [.portrait, .landscapeLeft, .landscapeRight][random(3)]
+            case 4:
+                device.press(.home)
+                a.activate()
+            default:
+                let x = 0.04 + Double(random(920)) / 1000
+                let y = 0.07 + Double(random(860)) / 1000
+                a.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)).tap()
+            }
+            // Links and share sheets lead elsewhere; come back.
+            if a.state != .runningForeground {
+                XCTAssertNotEqual(a.state, .notRunning, "stopped at step \(step)")
+                a.activate()
+            }
+        }
+        device.orientation = .portrait
+        XCTAssertTrue(a.wait(for: .runningForeground, timeout: 10))
+    }
+
+    /// Only with a throwaway Hermes: TEST_RUNNER_HANDHELD_AUTOLOGIN="address|name|password".
+    private func launchConnected() throws -> XCUIApplication {
+        let login = ProcessInfo.processInfo.environment["HANDHELD_AUTOLOGIN"]
+        try XCTSkipIf(login == nil)
+        let a = launch(demo: false, ["HANDHELD_AUTOLOGIN": login ?? ""])
+        XCTAssertTrue(a.tabBars.buttons["Chats"].waitForExistence(timeout: 30))
+        // The short steps after the first connection.
+        let ways = ["Keep them quiet", "Not now", "Continue", "Look around on my own"]
+        let end = Date(timeIntervalSinceNow: 40)
+        while !a.tabBars.buttons["Chats"].isHittable, Date.now < end {
+            let b = ways.map { a.buttons[$0].firstMatch }.first { $0.exists && $0.isEnabled }
+            b?.tap()
+            _ = a.tabBars.buttons["Chats"].waitForExistence(timeout: 1)
+        }
+        return a
+    }
+
+    /// Messages written while the connection keeps breaking. Run it through something that breaks it, with MESSAGES set.
+    func testWritesThroughABadConnection() throws {
+        let count = ProcessInfo.processInfo.environment["MESSAGES"].flatMap(Int.init) ?? 0
+        try XCTSkipIf(count == 0)
+        let a = try launchConnected()
+        a.tabBars.buttons["Chats"].tap()
+        a.buttons["New chat"].firstMatch.tap()
+        let box = a.textViews.firstMatch.exists ? a.textViews.firstMatch : a.textFields["Message Hermes"].firstMatch
+        XCTAssertTrue(box.waitForExistence(timeout: 5))
+        for n in 1...count {
+            _ = box.waitForExistence(timeout: 5)
+            box.tap()
+            box.typeText("Chaos \(n)")
+            a.buttons["Send"].firstMatch.tap()
+            // Now and then the phone is put away in the middle of it.
+            if n == count / 2, ProcessInfo.processInfo.environment["KILL"] != nil {
+                a.terminate()
+                a.launchEnvironment = [:]
+                a.launch()
+                XCTAssertTrue(
+                    box.waitForExistence(timeout: 2) || a.tabBars.buttons["Chats"].waitForExistence(timeout: 20))
+                a.tabBars.buttons["Chats"].tap()
+                break
+            }
+            if n % 4 == 0 {
+                XCUIDevice.shared.press(.home)
+                sleep(3)
+                a.activate()
+            }
+        }
+        XCTAssertTrue(a.staticTexts["Waiting to send"].waitForNonExistence(timeout: 120))
+        XCTAssertFalse(a.buttons["Try again"].exists)
+        sleep(ProcessInfo.processInfo.environment["KILL"] != nil ? 45 : 3)
+    }
+
+    /// The sign-in stops working in the middle of a chat. Run it with something that does that, and RESIGN set to the password.
+    func testSignsInAgainInTheMiddle() throws {
+        let password = ProcessInfo.processInfo.environment["RESIGN"] ?? ""
+        try XCTSkipIf(password.isEmpty)
+        let a = try launchConnected()
+        a.tabBars.buttons["Chats"].tap()
+        a.buttons["New chat"].firstMatch.tap()
+        func send(_ s: String) {
+            let box = a.textFields["Message Hermes"].firstMatch
+            XCTAssertTrue(box.waitForExistence(timeout: 5))
+            box.tap()
+            box.typeText(s)
+            a.buttons["Send"].firstMatch.tap()
+        }
+        send("Resign before")
+        XCTAssertTrue(a.navigationBars["Sign in again"].waitForExistence(timeout: 90))
+        let secret = a.secureTextFields["Password"].firstMatch
+        XCTAssertTrue(secret.waitForExistence(timeout: 5))
+        secret.tap()
+        secret.typeText(password)
+        a.buttons["Connect"].firstMatch.tap()
+        XCTAssertTrue(a.navigationBars["Sign in again"].waitForNonExistence(timeout: 30))
+        // Still the same chat, and it still works.
+        send("Resign after")
+        XCTAssertTrue(a.staticTexts["Waiting to send"].waitForNonExistence(timeout: 30))
+        XCTAssertTrue(a.staticTexts["You said: Resign after"].waitForExistence(timeout: 20))
+    }
+
+    func testAgainstARealGateway() throws {
+        let a = try launchConnected()
+        a.tabBars.buttons["Chats"].tap()
+        a.buttons["New chat"].firstMatch.tap()
+        let box = a.textViews.firstMatch.exists ? a.textViews.firstMatch : a.textFields["Message Hermes"].firstMatch
+        XCTAssertTrue(box.waitForExistence(timeout: 5))
+        for n in 1...3 {
+            box.tap()
+            box.typeText("Real message \(n)")
+            a.buttons["Send"].firstMatch.tap()
+        }
+        XCTAssertTrue(a.staticTexts["Waiting to send"].waitForNonExistence(timeout: 30))
+        XCTAssertFalse(a.buttons["Try again"].exists)
+        // The replies push the first message out of sight.
+        for _ in 0..<8 where !a.staticTexts["Real message 1"].exists { a.swipeDown(velocity: .fast) }
+        XCTAssertTrue(a.staticTexts["Real message 1"].exists)
+        a.navigationBars.buttons.firstMatch.tap()
+        a.tabBars.buttons["Settings"].tap()
+        let out = a.buttons["Sign out"].firstMatch
+        for _ in 0..<8 where !out.isHittable { a.swipeUp() }
+        let row = out.frame
+        out.tap()
+        // The same words, in the question that has now appeared.
+        XCTAssertTrue(a.staticTexts["Sign out?"].waitForExistence(timeout: 5))
+        let all = a.buttons.matching(NSPredicate(format: "label == 'Sign out'")).allElementsBoundByIndex
+        all.first { $0.frame != row }?.tap()
+        XCTAssertTrue(a.buttons["Get started"].waitForExistence(timeout: 15))
+    }
+}

@@ -1,0 +1,8 @@
+name: An idea
+description: Something Handheld should do
+body:
+  - type: textarea
+    attributes: { label: What are you trying to get done? }
+    validations: { required: true }
+  - type: textarea
+    attributes: { label: What would help? }

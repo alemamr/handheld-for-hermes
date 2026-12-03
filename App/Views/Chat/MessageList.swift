@@ -1,0 +1,266 @@
+import HandheldKit
+import SwiftUI
+
+struct MessageList: View {
+    let store: ChatStore
+    @Binding var atBottom: Bool
+    let jump: Int
+    @Environment(AppModel.self) private var app
+    @State private var position = ScrollPosition(edge: .bottom)
+    @State private var touching = false
+
+    private struct End: Equatable {
+        var reached: Bool, content: Double, room: Double
+    }
+
+    /// The last block of work is the one that's still moving.
+    private func isLive(_ r: ChatRow) -> Bool { store.transcript.isRunning && r.id == store.rows.last?.id }
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 16) {
+                if store.hasEarlier {
+                    Button("Show earlier messages") { store.showEarlier() }
+                        .font(.subheadline)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                }
+                ForEach(store.rows) { r in RowView(row: r, store: store, live: isLive(r)) }
+                if store.transcript.isRunning, !store.transcript.todos.isEmpty {
+                    TodoCard(todos: store.transcript.todos)
+                }
+                if store.transcript.agents.contains(where: \.isActive) {
+                    HelpersCard(agents: store.transcript.agents) { app.router.chatPanel = .activity }
+                }
+                Color.clear.frame(height: 1)
+            }
+            .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 8)
+            .readable()
+        }
+        .scrollPosition($position)
+        .background(Color(.systemBackground))
+        .defaultScrollAnchor(.bottom)
+        .scrollDismissesKeyboard(.interactively)
+        .onScrollPhaseChange { _, p in touching = p == .interacting || p == .tracking || p == .decelerating }
+        .onScrollGeometryChange(for: End.self) { g in
+            // The size of the container leaves out the bars over it; the offset counts from under the top one.
+            End(
+                reached: g.contentOffset.y + g.contentInsets.top + g.containerSize.height >= g.contentSize.height - 120,
+                content: g.contentSize.height, room: g.containerSize.height)
+        } action: { old, new in
+            let moved = old.content == new.content && old.room == new.room
+            if new.reached {
+                if !atBottom { atBottom = true }
+            } else if atBottom {
+                // The reader scrolled away, or the list changed size under them: a bar appeared, a reply grew.
+                if moved || touching { atBottom = false } else { position.scrollTo(edge: .bottom) }
+            }
+        }
+        // Follow the reply only while the reader is already at the end; never pull them away from what they're reading.
+        .onChange(of: store.transcript.version) { if atBottom { position.scrollTo(edge: .bottom) } }
+        .onChange(of: jump) { withAnimation(.spring(duration: 0.35, bounce: 0)) { position.scrollTo(edge: .bottom) } }
+        .overlay {
+            if store.rows.isEmpty {
+                ViewThatFits(in: .vertical) {
+                    MessagePlaceholder(store: store).frame(maxWidth: .infinity, maxHeight: .infinity)
+                    // Above the keyboard, or at large text sizes.
+                    ScrollView { MessagePlaceholder(store: store, small: true).frame(maxWidth: .infinity) }
+                        .scrollDismissesKeyboard(.interactively)
+                }
+            }
+        }
+    }
+}
+
+private struct MessagePlaceholder: View {
+    let store: ChatStore
+    var small = false
+    @Environment(AppModel.self) private var app
+    var body: some View {
+        if store.rows.isEmpty {
+            if store.isLoading {
+                ProgressView()
+            } else if let e = store.loadError {
+                ContentUnavailableView {
+                    Label("Couldn’t open this chat", systemImage: "wifi.exclamationmark")
+                } description: {
+                    Text(e)
+                } actions: {
+                    Button("Try again") { Task { await store.reload() } }
+                }
+            } else if store.isNew {
+                NewChatHero(store: store, small: small)
+            } else if app.connection != .online && !app.isDemo {
+                ProgressView("Waiting for your computer")
+            }
+        }
+    }
+}
+
+private struct RowView: View {
+    let row: ChatRow
+    let store: ChatStore
+    let live: Bool
+
+    var body: some View {
+        switch row {
+        case .work(_, let items): WorkRow(items: items, live: live, store: store)
+        case .item(let i):
+            switch i.content {
+            case .user(let t, let a, let d): UserBubble(id: i.id, text: t, attachments: a, delivery: d, store: store)
+            case .assistant(let t, let streaming):
+                AssistantMessage(text: t, blocks: store.blocks(for: i), streaming: streaming, date: i.date)
+            case .command(let c, let o): CommandAnswer(command: c, output: o)
+            case .aside(let title, let t, let symbol): AsideCard(title: title, text: t, symbol: symbol)
+            case .notice(let t, let bad):
+                VStack(spacing: 8) {
+                    Label(t, systemImage: bad ? "exclamationmark.triangle.fill" : "info.circle")
+                        .font(.footnote)
+                        .foregroundStyle(bad ? .red : .secondary)
+                        .multilineTextAlignment(.center)
+                    if store.rows.last?.id == row.id, !store.transcript.isRunning, !store.isReadOnly {
+                        Button("Continue") { store.send(text: "Continue where you left off.") }
+                            .buttonStyle(.bordered)
+                            .buttonBorderShape(.capsule)
+                            .font(.subheadline)
+                    }
+                }
+                .frame(maxWidth: .infinity)
+            case .tool, .thought: EmptyView()
+            }
+        }
+    }
+}
+
+private struct UserBubble: View {
+    let id: String, text: String, attachments: [String], delivery: ChatItem.Delivery
+    let store: ChatStore
+    private let shape = UnevenRoundedRectangle(
+        topLeadingRadius: 22, bottomLeadingRadius: 22, bottomTrailingRadius: 6, topTrailingRadius: 22)
+
+    var body: some View {
+        VStack(alignment: .trailing, spacing: 5) {
+            ForEach(attachments, id: \.self) { a in
+                Label(a, systemImage: "paperclip")
+                    .font(.footnote.weight(.medium))
+                    .lineLimit(1)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(Color(.secondarySystemBackground), in: .capsule)
+            }
+            if !text.isEmpty {
+                Text(text)
+                    .textSelection(.enabled)
+                    .foregroundStyle(.white)
+                    .tint(.white)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 11)
+                    .background { shape.fill(.tint).overlay { shape.fill(.black.opacity(0.12)) } }
+                    .contentShape(shape)
+                    .contextMenu {
+                        Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = text }
+                        Button("Edit and resend", systemImage: "pencil") { store.draft = text }
+                        Button("Send again", systemImage: "arrow.clockwise") { store.send(text: text) }
+                        Button("Ask in the background", systemImage: "moon.stars") {
+                            Task { await store.side("prompt.background", text, "Working on it in the background") }
+                        }
+                    }
+            }
+            switch delivery {
+            case .sending: Label("Waiting to send", systemImage: "clock").font(.caption).foregroundStyle(.secondary)
+            case .queued:
+                Label("Next in line", systemImage: "text.line.last.and.arrowtriangle.forward")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            case .sent: EmptyView()
+            case .failed(let why):
+                VStack(alignment: .trailing, spacing: 4) {
+                    Label(why, systemImage: "exclamationmark.circle.fill").font(.caption).foregroundStyle(.red)
+                    HStack {
+                        Button("Try again") { store.retry(id) }
+                        Button("Delete", role: .destructive) { store.discard(id) }
+                    }
+                    .font(.caption.weight(.semibold))
+                    .buttonStyle(.borderless)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .trailing)
+        .padding(.leading, 48)
+    }
+}
+
+private struct AssistantMessage: View {
+    let text: String, blocks: [MarkdownBlock], streaming: Bool
+    let date: Date?
+    @State private var reporting = false
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            MarkdownView(blocks: blocks)
+            ForEach(MediaTags.paths(text), id: \.self) { MediaItem(path: $0) }
+            if !streaming {
+                HStack(spacing: 0) {
+                    action("Copy", "doc.on.doc") {
+                        UIPasteboard.general.string = text
+                        Haptics.success()
+                        app.toast("Copied")
+                    }
+                    action("Read aloud", "speaker.wave.2") { Speaker.shared.speak(text, app) }
+                    ShareLink(item: text) { Image(systemName: "square.and.arrow.up") }
+                        .buttonStyle(IconTap(width: 40, style: AnyShapeStyle(.secondary)))
+                        .accessibilityLabel("Share")
+                    if let date {
+                        Text(date, format: .dateTime.hour().minute()).font(.caption2).foregroundStyle(.tertiary)
+                            .padding(.leading, 6)
+                    }
+                }
+                .font(.footnote)
+                .padding(.leading, -12)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contextMenu {
+            Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = text }
+            ShareLink(item: text)
+            Button("Read aloud", systemImage: "speaker.wave.2") { Speaker.shared.speak(text, app) }
+            Button("Report this reply", systemImage: "exclamationmark.bubble") { reporting = true }
+        }
+        .sheet(isPresented: $reporting) { ReportView(report: .init(kind: .reply), quote: text) }
+        .accessibilityElement(children: .contain)
+    }
+
+    private func action(_ name: String, _ symbol: String, _ tap: @escaping () -> Void) -> some View {
+        Button(name, systemImage: symbol, action: tap)
+            .buttonStyle(IconTap(width: 40, style: AnyShapeStyle(.secondary)))
+    }
+}
+
+/// A file Hermes made, shown where it was mentioned.
+private struct MediaItem: View {
+    let path: String
+    @State private var reading = false
+    private var name: String { (path as NSString).lastPathComponent }
+    private var isImage: Bool {
+        ["png", "jpg", "jpeg", "gif", "webp", "heic"].contains((path as NSString).pathExtension.lowercased())
+    }
+
+    var body: some View {
+        if isImage {
+            RemoteImage(path: path)
+        } else {
+            Button {
+                reading = true
+            } label: {
+                Label(name, systemImage: "doc.fill")
+                    .font(.subheadline.weight(.medium))
+                    .lineLimit(1)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 11)
+                    .background(Color(.secondarySystemBackground), in: .rect(cornerRadius: 14))
+            }
+            .buttonStyle(.plain)
+            .sheet(isPresented: $reading) { FileReader(entry: FileEntry(name: name, path: path)) }
+        }
+    }
+}

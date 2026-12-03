@@ -1,0 +1,132 @@
+import json
+import os
+import pathlib
+import sys
+import tempfile
+import types
+import unittest
+
+P = pathlib.Path(__file__).parents[1] / "handheld-push"
+pkg = types.ModuleType("handheld_phone_test")
+pkg.__path__ = [str(P)]
+sys.modules["handheld_phone_test"] = pkg
+import handheld_phone_test.delivery as D  # noqa: E402
+import handheld_phone_test.phone as F  # noqa: E402
+
+BOARD = {"title": "Jobs", "summary": "ok", "widgets": [
+    {"id": "t", "type": "table", "columns": [{"key": "c"}, {"key": "s", "kind": "status"}],
+     "rows": [{"id": "a", "c": "A", "s": "Applied"}, {"id": "b", "c": "B", "s": "Offer"}]},
+    {"id": "k", "type": "stats", "items": [{"label": "Price", "value": "$1,149"}]},
+    {"id": "l", "type": "checklist", "items": [{"title": "x", "done": True}, "y"]}]}
+
+
+class Phone(unittest.TestCase):
+    def setUp(self):
+        self.home = pathlib.Path(tempfile.mkdtemp())
+        self.old = os.environ.get("HERMES_HOME")
+        os.environ["HERMES_HOME"] = str(self.home)
+        self.root = D.root()
+        (self.root / "boards").mkdir()
+        (self.root / "boards" / "jobs.json").write_text(json.dumps(BOARD), "utf-8")
+        F._notes.clear()
+
+    def tearDown(self):
+        os.environ.pop("HERMES_HOME")
+        if self.old:
+            os.environ["HERMES_HOME"] = self.old
+
+    def call(self, name, **a):
+        work = next(w for n, w, _ in F.TOOLS if n == name)
+        return json.loads(F._tool(work)(a, session_id="s1"))
+
+    def test_goal(self):
+        r = self.call("phone_save", kind="goal", title="Apply", board="jobs", metric="rows/t", target=50, period="week")
+        self.assertEqual(r["saved"], "goal")
+        o = self.call("phone_overview")
+        self.assertEqual(o["goals"][0]["target"], 50)
+        self.assertEqual(o["boards"][0]["can_be_counted"], {
+            "rows/t": 2, "status/t/s/Applied": 1, "status/t/s/Offer": 1, "stat/Price": 1149, "done/l": 1})
+        self.call("phone_save", kind="goal", id=r["id"], target=60)
+        g = self.call("phone_overview")["goals"]
+        self.assertEqual((len(g), g[0]["target"], g[0]["title"]), (1, 60, "Apply"))
+        self.assertIn("error", self.call("phone_save", kind="goal", title="x", board="jobs", metric="nope", target=1))
+        self.assertIn("error", self.call("phone_save", kind="goal", title="x", board="jobs", metric="rows/t", target="many"))
+        self.assertIn("error", self.call("phone_save", kind="goal", title="x", board="../../etc", metric="rows/t", target=1))
+        self.call("phone_remove", kind="goal", id=r["id"])
+        self.assertEqual(self.call("phone_overview")["goals"], [])
+
+    def test_newer_side_wins(self):
+        r = self.call("phone_save", kind="playbook", title="Brief", steps=["Say hi to {{name}}"])
+        mine = F.merged()["playbooks"][0]
+        (self.root / "app.json").write_text(json.dumps({"playbooks": [
+            {**mine, "title": "Renamed on the phone", "updatedAt": "2099-01-01T00:00:00Z"}]}), "utf-8")
+        self.assertEqual(self.call("phone_overview")["playbooks"][0]["title"], "Renamed on the phone")
+        (self.root / "app.json").write_text(json.dumps({"playbooks": [
+            {**mine, "deleted": True, "updatedAt": "2099-01-01T00:00:00Z"}]}), "utf-8")
+        self.assertEqual(self.call("phone_overview")["playbooks"], [])
+        self.assertIn("error", self.call("phone_remove", kind="playbook", id=r["id"]))
+
+    def test_alert(self):
+        r = self.call("phone_save", kind="alert", board="jobs", when="equals", widget="t", field="s", value="Offer")
+        self.assertEqual(r["saved"], "alert")
+        a = F.merged()["rules"][0]
+        self.assertEqual((a["kind"], a["boardTitle"], a["enabled"]), ("equals", "Jobs", True))
+        self.call("phone_save", kind="alert", id=r["id"], enabled=False)
+        self.assertFalse(F.merged()["rules"][0]["enabled"])
+        self.assertIn("error", self.call("phone_save", kind="alert", board="jobs", when="below"))
+        self.assertIn("error", self.call("phone_save", kind="alert", board="jobs", when="sometimes"))
+
+    def test_notes(self):
+        self.assertIn("error", self.call("phone_notify", title="Hi"))  # no phone yet
+        (self.root / "devices" / "d.json").write_text(json.dumps({"id": "d", "ntfy": {"topic": "abcdefgh123"}}), "utf-8")
+        if not D.devices():
+            self.skipTest("device format")
+        for _ in range(12):
+            self.assertEqual(self.call("phone_notify", title="Hi", body="There"), {"sent": True})
+        self.assertIn("error", self.call("phone_notify", title="Hi"))
+        e = json.loads((self.root / "inbox.jsonl").read_text("utf-8").splitlines()[0])
+        self.assertEqual((e["kind"], e["title"], e["session_id"]), ("note", "Hi", "s1"))
+
+    def test_nonsense(self):
+        for a in ({}, {"kind": 5}, {"kind": "goal"}, {"kind": "playbook", "title": "x", "steps": [1]},
+                  {"kind": "playbook", "title": "x", "steps": []}, {"kind": "goal", "id": ["a"]},
+                  {"kind": "alert", "board": {"a": 1}}, {"kind": "goal", "target": float("nan"), "board": "jobs",
+                                                         "title": "x", "metric": "rows/t"}):
+            with self.subTest(a):
+                self.assertIn("error", self.call("phone_save", **a))
+        self.assertIn("error", json.loads(F._tool(F.save)(None)))
+        (self.root / "from-hermes.json").write_text("broken", "utf-8")
+        self.assertEqual(self.call("phone_save", kind="playbook", title="x", steps="One")["saved"], "playbook")
+        self.assertEqual(len(list(self.root.glob("from-hermes-unreadable-*"))), 1)
+        (self.root / "app.json").write_text(json.dumps({"goals": [1, None, {"id": 4}], "rules": "x"}), "utf-8")
+        self.assertNotIn("error", self.call("phone_overview"))
+        self.call("phone_save", kind="playbook", title="y", icon="<script>", steps="One")
+        self.assertTrue(all(p["icon"] == "bolt.fill" for p in F.merged()["playbooks"]))
+
+    def test_earlier_folder_moves_over(self):
+        old = self.home / "talaria"
+        (old / "boards").mkdir(parents=True)
+        (old / "boards" / "old.json").write_text(json.dumps(BOARD), "utf-8")
+        (old / "boards" / "jobs.json").write_text("older", "utf-8")
+        (old / "app.json").write_text(json.dumps({"goals": [{"id": "g", "title": "Kept"}]}), "utf-8")
+        D.root()
+        self.assertEqual(F.merged()["goals"][0]["title"], "Kept")
+        self.assertIn("old", F._boards())
+        self.assertEqual(json.loads((self.root / "boards" / "jobs.json").read_text("utf-8"))["title"], "Jobs")
+        if old.is_symlink():  # a job that still writes to the old place reaches the new one
+            (old / "boards" / "late.json").write_text(json.dumps(BOARD), "utf-8")
+            self.assertIn("late", F._boards())
+        D.root()  # and again changes nothing
+        self.assertIn("old", F._boards())
+
+    def test_many_at_once(self):
+        import threading
+        ts = [threading.Thread(target=lambda n=n: self.call("phone_save", kind="playbook", title=f"p{n}", steps="x"))
+              for n in range(24)]
+        [t.start() for t in ts]
+        [t.join() for t in ts]
+        self.assertEqual(len(F.merged()["playbooks"]), 24)
+
+
+if __name__ == "__main__":
+    unittest.main()

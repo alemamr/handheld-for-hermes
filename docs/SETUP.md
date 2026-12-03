@@ -1,0 +1,88 @@
+# Setting up and building Handheld
+
+A native iPhone app for the Hermes Agent running on your own computer. No accounts and no server in between.
+
+In the App Store it is "Handheld for Hermes Agent", and Handheld under the icon. Hermes Agent belongs to Nous Research, so their name only says what the app works with.
+
+## Put it on your iPhone with TestFlight (Apple Developer Program, no cable)
+
+1. Join the Apple Developer Program ($99 a year): in the Apple Developer app on the iPhone, Account, Enroll Now.
+2. In Xcode: Settings, Apple Accounts, add the same Apple Account.
+3. Once: `tools/set-id.sh TEAMID` (on developer.apple.com/account, Membership details). It is kept on this Mac, out of git. Building your own version? Add an id of your own: `tools/set-id.sh com.yourname.handheld TEAMID`.
+4. On appstoreconnect.apple.com: Apps, +, New App. Platform iOS, the id from step 3, and a name. If the name is taken, pick another.
+5. `tools/testflight.sh`. It builds and uploads; run it again for every update.
+6. In App Store Connect, TestFlight, make an internal group and add yourself. Then install Apple's TestFlight app on the iPhone and accept.
+
+TestFlight builds have Apple push turned on and Pro unlocked. They stop after 90 days; upload again before then.
+
+To use your own Apple push key: Certificates, Identifiers & Profiles, Keys, +, Apple Push Notifications service. Save the downloaded file in `~/.hermes/handheld/` and write `apns.json` as described under Instant alerts.
+
+## Or with a cable (free)
+
+1. In Xcode: Settings, Apple Accounts, add your Apple Account.
+2. Give the app its own id. Any reverse domain works, for example `tools/set-id.sh com.yourname.handheld`.
+3. Plug in the iPhone, trust the Mac, and turn on Developer Mode (iPhone Settings, Privacy & Security).
+4. Open `Handheld.xcodeproj`, choose the **Handheld Sideload** scheme and your iPhone, pick your team under Signing for the app, widget and share targets, and press Run.
+5. On the iPhone: Settings, General, VPN & Device Management, trust your certificate.
+
+A free Apple Account has limits Apple sets: the app stops opening after 7 days until you press Run again, and Apple push isn't available. The Sideload build unlocks Pro.
+
+## Connect
+
+On the computer that runs Hermes, double-click `bridge/Set up Handheld.command`, or in Terminal:
+
+    bridge/install.sh && hermes handheld
+
+It checks everything first and changes only what's missing: the plugin, Hermes's web connection, a sign-in, Tailscale and a private address. It never replaces an existing Tailscale share, refuses a public one, and asks before restarting a busy Hermes. Then it opens a page with a QR code. In the app: Get started, and scan.
+
+The code holds a one-time sign-in from Hermes itself, good for two minutes and one use. It never contains your password. `hermes handheld check` says what works and what doesn't. Without Tailscale, use your own https address: `hermes handheld --address https://…`.
+
+When something is wrong later, the app's "Fix" names the problem (offline, Tailscale off, different Tailscale account, computer asleep, Hermes stopped…), says what to do, and reconnects by itself.
+
+## Instant alerts
+
+The setup above installs the plugin. Hermes loads it straight away; no restart.
+
+- **Free:** the app walks you through ntfy. Alerts pass through ntfy's public server under a random topic. Turn off previews to keep the contents out.
+- **With a paid Apple Developer account:** create an APNs key and save `~/.hermes/handheld/apns.json`:
+  `{"key_path": "~/.hermes/handheld/AuthKey_XXXX.p8", "key_id": "XXXX", "team_id": "YYYY"}`. Use the normal **Handheld** scheme. Approve and Deny then work from the lock screen.
+
+`bridge/uninstall.sh` removes everything and keeps your boards.
+
+## Run the relay
+
+One small program, no database. With a free Cloudflare account:
+
+1. In `relay/wrangler.toml`, set `APNS_TOPIC` (your app id), `APNS_TEAM_ID` and `APNS_KEY_ID`.
+2. `cd relay && npx wrangler login`, then `npx wrangler secret put RELAY_SECRET` (40+ random characters) and `npx wrangler secret put APNS_KEY` (paste the `.p8` file).
+3. `npx wrangler deploy`. Put the address it prints in `AlertRelay.deployed` in `App/Services/Push.swift`.
+
+Or on any Linux host with Node 22+: `RELAY_SECRET=… APNS_KEY_FILE=… APNS_KEY_ID=… APNS_TEAM_ID=… APNS_TOPIC=… node server.mjs`, behind HTTPS, with your web server's access log turned off.
+
+The Cloudflare version has not been run against real Apple push yet. If Workers can't reach Apple over HTTP/2, use the Node version; the code is the same.
+
+## Free and Pro
+
+Everything is open for two months from the first download. Apple keeps that date with the Apple Account (`AppTransaction`), so there is no signup and reinstalling doesn’t start over. Then:
+
+| | Free | Pro |
+|---|---|---|
+| Chat, approvals, notifications, automations, widgets, share sheet, levels and badges | Yes | Yes |
+| Boards | 2 | Unlimited |
+| Playbooks (repeatable multi-step tasks) | 2 | Unlimited, also in the share sheet |
+| Board alerts | 1 | Unlimited |
+| Goals | 1 | Unlimited |
+| Loose ends | The most pressing one | All, with drafted next steps |
+| Board history | 7 days | All of it |
+| Brief | Read it | Spoken, every morning, and through Siri |
+| Date reminders, PDF and spreadsheet export | | Yes |
+
+If Pro ends, nothing is deleted. The limits are in `Shop`. Alerts, goals, playbooks and progress are kept in `~/.hermes/handheld/app.json` on the computer, so they survive reinstalling.
+
+## Develop
+
+- `tools/genproj.py` writes the Xcode project; new files in `App`, `Widgets` or `Shared` need no project edit.
+- `xcrun swift-format format -i -r App HandheldKit …` formats the code; the rules are in `.swift-format`.
+- `swift test --package-path HandheldKit` runs the logic tests. `HANDHELD_LAB=<url>` also runs them against a throwaway gateway. Never point it at a real one.
+- `xcodebuild test -scheme Handheld …` runs the StoreKit tests. `tools/test.sh` runs the logic and push plugin tests, `tools/storetest.sh` the purchase tests, `tools/uitest.sh` whole journeys in the Simulator.
+- Board alerts are worked out twice, in `Watch.swift` and `bridge/handheld-push/watch.py`. `bridge/tests/watch_vectors.json` is run by both and keeps them the same.

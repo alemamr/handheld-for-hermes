@@ -1,0 +1,343 @@
+import HandheldKit
+import SwiftUI
+
+struct AutomationsView: View {
+    @Environment(AppModel.self) private var app
+    @Environment(AutomationsModel.self) private var model
+    @State private var editing: Draft?
+    struct Draft: Identifiable {
+        var id = UUID()
+        var jobID: String?, name = "", prompt = "", schedule = "0 8 * * *"
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    NavigationLink {
+                        PlaybooksList()
+                    } label: {
+                        Label {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Playbooks")
+                                Text("Tasks you run again and again")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        } icon: {
+                            Image(systemName: "bolt.fill")
+                        }
+                    }
+                    NavigationLink {
+                        BlueprintsView()
+                    } label: {
+                        Label {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Ready-made")
+                                Text("Briefings, reminders and price watches")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        } icon: {
+                            Image(systemName: "sparkles")
+                        }
+                    }
+                }
+                let active = model.jobs.filter { !$0.isPaused }
+                let paused = model.jobs.filter(\.isPaused)
+                if !active.isEmpty { Section("Active") { ForEach(active) { row($0) } } }
+                if !paused.isEmpty { Section("Paused") { ForEach(paused) { row($0) } } }
+            }
+            .overlay {
+                if model.jobs.isEmpty {
+                    if model.isLoading {
+                        ProgressView()
+                    } else if let e = model.error {
+                        ContentUnavailableView {
+                            Label("Couldn’t load automations", systemImage: "wifi.exclamationmark")
+                        } description: {
+                            Text(e)
+                        } actions: {
+                            Button("Try again") { Task { await model.refresh() } }
+                        }
+                    } else {
+                        ContentUnavailableView {
+                            Label("No automations", systemImage: "clock.arrow.2.circlepath")
+                        } description: {
+                            Text("Have Hermes do something on a schedule, even while your phone is off.")
+                        } actions: {
+                            Button("New automation") { editing = Draft() }.buttonStyle(.borderedProminent)
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Automations")
+            .safeAreaInset(edge: .bottom, spacing: 0) { ConnectionBar() }
+            .refreshable { await model.refresh() }
+            .task { await model.refresh() }
+            .toolbar { Button("New automation", systemImage: "plus") { editing = Draft() } }
+            .navigationDestination(for: CronJob.self) {
+                AutomationDetail(
+                    id: $0.id,
+                    edit: { j in editing = Draft(jobID: j.id, name: j.name, prompt: j.prompt, schedule: j.schedule) })
+            }
+            .sheet(item: $editing) { AutomationEditor(draft: $0) }
+        }
+    }
+
+    private func row(_ j: CronJob) -> some View {
+        NavigationLink(value: j) {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack {
+                    Text(j.name).font(.headline).lineLimit(1)
+                    if j.isRunning || model.busy.contains(j.id) { ProgressView().controlSize(.mini) }
+                    if j.failing && !j.isPaused {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.red)
+                            .accessibilityLabel("Failing")
+                    }
+                }
+                Text(j.scheduleText + (j.isPaused ? "" : j.nextRun.map { " · next \($0.relative)" } ?? ""))
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .swipeActions(edge: .leading) {
+            Button("Run", systemImage: "play.fill") { Task { await model.run(j) } }.tint(.green)
+        }
+        .swipeActions(edge: .trailing) {
+            Button(j.isPaused ? "Resume" : "Pause", systemImage: j.isPaused ? "play" : "pause") {
+                Task { await model.toggle(j) }
+            }.tint(.orange)
+        }
+    }
+}
+
+private struct AutomationDetail: View {
+    let id: String
+    let edit: (CronJob) -> Void
+    @Environment(AppModel.self) private var app
+    @Environment(AutomationsModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    @State private var runs: [CronRun] = []
+    @State private var deleting = false
+    var body: some View {
+        List {
+            if let j = model.jobs.first(where: { $0.id == id }) {
+                Section {
+                    LabeledContent("Schedule", value: j.scheduleText)
+                    if let n = j.nextRun, !j.isPaused {
+                        LabeledContent("Next run", value: n.formatted(date: .abbreviated, time: .shortened))
+                    }
+                    if let l = j.lastRun {
+                        LabeledContent("Last run", value: l.formatted(date: .abbreviated, time: .shortened))
+                    }
+                    Toggle("Active", isOn: Binding(get: { !j.isPaused }, set: { _ in Task { await model.toggle(j) } }))
+                }
+                if j.failing {
+                    Section("Last problem") {
+                        Text(j.lastError.isEmpty ? "The last run failed." : j.lastError)
+                            .font(.subheadline)
+                            .foregroundStyle(.red)
+                            .textSelection(.enabled)
+                    }
+                }
+                Section("What it does") { Text(j.prompt).font(.subheadline).textSelection(.enabled) }
+                Section("Recent runs") {
+                    ForEach(runs) { r in
+                        Button {
+                            if let s = r.sessionID { app.openChat(s) }
+                        } label: {
+                            LabeledContent {
+                                Text(r.startedAt?.relative ?? "")
+                            } label: {
+                                Text(r.title).lineLimit(1)
+                            }
+                        }
+                        .tint(.primary)
+                    }
+                    if runs.isEmpty { Text("No runs yet").foregroundStyle(.secondary) }
+                }
+                Section {
+                    Button("Run now", systemImage: "play.fill") {
+                        Task {
+                            await model.run(j)
+                            await load()
+                        }
+                    }
+                    Button("Edit", systemImage: "pencil") { edit(j) }
+                    Button("Delete", systemImage: "trash", role: .destructive) { deleting = true }
+                }
+                .confirmationDialog("Delete “\(j.name)”?", isPresented: $deleting, titleVisibility: .visible) {
+                    Button("Delete", role: .destructive) {
+                        Task {
+                            await model.delete(j)
+                            dismiss()
+                        }
+                    }
+                } message: {
+                    Text("It stops running. Past results stay in your chats.")
+                }
+            }
+        }
+        .navigationTitle(model.jobs.first { $0.id == id }?.name ?? "Automation").navigationBarTitleDisplayMode(.inline)
+        .task { await load() }
+        .refreshable {
+            await model.refresh()
+            await load()
+        }
+    }
+
+    private func load() async { if let api = app.api, let r = try? await api.cronRuns(id) { runs = r } }
+}
+
+private struct AutomationEditor: View {
+    @State var draft: AutomationsView.Draft
+    @Environment(AutomationsModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    @State private var busy = false
+    @State private var error: String?
+    init(draft: AutomationsView.Draft) { _draft = State(initialValue: draft) }
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Name") { TextField("Morning brief", text: $draft.name) }
+                Section {
+                    TextField(
+                        "Summarize my calendar, the weather and anything urgent", text: $draft.prompt, axis: .vertical
+                    ).lineLimit(4...12)
+                } header: {
+                    Text("What should Hermes do?")
+                }
+                Section("When") { SchedulePicker(schedule: $draft.schedule, allowNever: false) }
+                if let error {
+                    Section { Label(error, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red) }
+                }
+            }
+            .navigationTitle(draft.jobID == nil ? "New automation" : "Edit automation")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") {
+                        Task {
+                            busy = true
+                            error = nil
+                            defer { busy = false }
+                            do {
+                                try await model.save(
+                                    id: draft.jobID, name: draft.name, prompt: draft.prompt, schedule: draft.schedule)
+                                dismiss()
+                            } catch { self.error = error.friendly }
+                        }
+                    }
+                    .disabled(busy || draft.name.isEmpty || draft.prompt.isEmpty || draft.schedule.isEmpty)
+                }
+            }
+        }
+    }
+}
+
+struct SchedulePicker: View {
+    @Binding var schedule: String
+    let allowNever: Bool
+    @State private var mode: Mode = .daily
+    @State private var time = Calendar.current.date(from: DateComponents(hour: 8)) ?? .now
+    @State private var weekday = 1
+    @State private var custom = ""
+    @State private var ready = false
+    enum Mode: String, CaseIterable, Identifiable {
+        case never, minutes30, hourly, hours3, hours6, daily, weekdays, weekly, custom
+        var id: String { rawValue }
+        var title: String {
+            switch self {
+            case .never: "Only when I ask"
+            case .minutes30: "Every 30 minutes"
+            case .hourly: "Every hour"
+            case .hours3: "Every 3 hours"
+            case .hours6: "Every 6 hours"
+            case .daily: "Every day"
+            case .weekdays: "Weekdays"
+            case .weekly: "Every week"
+            case .custom: "Custom"
+            }
+        }
+    }
+
+    var body: some View {
+        Picker("Repeat", selection: $mode) {
+            ForEach(Mode.allCases.filter { allowNever || $0 != .never }) { Text($0.title).tag($0) }
+        }
+        .onAppear {
+            if !ready {
+                read()
+                ready = true
+            }
+        }
+        .onChange(of: [mode.rawValue, "\(time.timeIntervalSince1970)", "\(weekday)", custom]) { if ready { write() } }
+        .onChange(of: schedule) { _, s in if s != text { read() } }
+        if [.daily, .weekdays, .weekly].contains(mode) {
+            DatePicker("Time", selection: $time, displayedComponents: .hourAndMinute)
+        }
+        if mode == .weekly {
+            Picker("Day", selection: $weekday) {
+                ForEach(0..<7, id: \.self) { Text(Calendar.current.weekdaySymbols[$0]).tag($0) }
+            }
+        }
+        if mode == .custom {
+            TextField("every 1d, or a cron expression", text: $custom)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+        }
+    }
+
+    private var text: String {
+        let c = Calendar.current.dateComponents([.hour, .minute], from: time)
+        let h = c.hour ?? 8
+        let m = c.minute ?? 0
+        switch mode {
+        case .never: return ""
+        case .minutes30: return "every 30m"
+        case .hourly: return "every 1h"
+        case .hours3: return "every 3h"
+        case .hours6: return "every 6h"
+        case .daily: return "\(m) \(h) * * *"
+        case .weekdays: return "\(m) \(h) * * 1-5"
+        case .weekly: return "\(m) \(h) * * \(weekday)"
+        case .custom: return custom
+        }
+    }
+
+    private func write() { if schedule != text { schedule = text } }
+    private func read() {
+        switch schedule {
+        case "": mode = allowNever ? .never : .daily
+        case "every 30m": mode = .minutes30
+        case "every 1h", "every 60m": mode = .hourly
+        case "every 3h", "every 180m": mode = .hours3
+        case "every 6h", "every 360m": mode = .hours6
+        default:
+            let p = schedule.split(separator: " ").map(String.init)
+            if p.count == 5, let m = Int(p[0]), let h = Int(p[1]), (0..<60).contains(m), (0..<24).contains(h),
+                p[2] == "*", p[3] == "*"
+            {
+                time = Calendar.current.date(from: DateComponents(hour: h, minute: m)) ?? time
+                if p[4] == "*" {
+                    mode = .daily
+                    return
+                }
+                if p[4] == "1-5" {
+                    mode = .weekdays
+                    return
+                }
+                if let d = Int(p[4]), (0...7).contains(d) {
+                    mode = .weekly
+                    weekday = d % 7
+                    return
+                }
+            }
+            mode = .custom
+            custom = schedule
+        }
+    }
+}

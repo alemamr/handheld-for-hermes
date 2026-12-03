@@ -1,0 +1,45 @@
+# Privacy policy
+
+Handheld is made by Alemam Alrefaei. In effect since 2026-12-03.
+
+**Handheld collects no data.** There is no account, no analytics, no advertising and no tracking, and the app contains no other company's code.
+
+## Your chats, boards and files
+
+They travel only between your iPhone and the Hermes you connect. Copies on the iPhone are encrypted by iOS, left out of iCloud backup, and removed when you sign out or choose *Erase everything*.
+
+## Your AI provider
+
+Hermes, on your computer, sends what it needs to the AI provider you chose in Hermes, under that provider's terms. Handheld asks for your agreement before the first connection. If you run a model on your own computer, nothing is sent.
+
+## Alerts
+
+Alerts are encrypted by your computer and can be opened only by your iPhone. They pass through Apple and, unless you use your own Apple push key, a relay we run. The relay can't read them. To deliver one, it handles your device's push token and an IP address for a moment. It stores and logs neither. Our hosting provider processes connections as any host does. Apple can see that a notification was sent.
+
+**ntfy** is optional and off by default. If you turn it on, the ntfy service is told that something happened. It's told what only if you choose *Include message contents*.
+
+## Managing Hermes
+
+Keys you type for a plugin, app or channel go straight to your computer and aren’t kept on your iPhone.
+
+## Purchases
+
+Apple handles them. We learn only whether Pro is active, on your device. The two free months are counted on your device from the date Apple recorded for your first download. Apple gives developers summary sales and, if you share analytics with developers in iOS settings, app statistics.
+
+## Microphone, camera and photos
+
+Used only when you use them. Dictation happens on your iPhone, unless you choose Hermes’s own in Settings. Then what you say goes to your computer, where Hermes writes it down with the speech recognition you set up there, and the recording is deleted from your iPhone. Reading aloud works the same way: on your iPhone, unless you choose a voice from Hermes. If what you set up in Hermes is an online service, that service receives the sound or text under its own terms.
+
+## On your computer
+
+The plugin keeps the last two weeks of alerts, readable only by you, so none is lost. It also lets Hermes see and change the goals, alerts and playbooks you made in the app, and what’s waiting for you, when you ask it to. All of that is files on your computer. Removing the plugin stops that, and your boards stay.
+
+## If you write to us or report a problem
+
+The app sends no reports by itself. A report is text you read in full and send yourself. We see what you send and your address, and use them only to answer you. Reports on GitHub are public.
+
+## Children and changes
+
+Handheld is not directed at children under 13. Changes to this policy will be shown in the app before they apply.
+
+Questions: [handheldhermes@gmail.com](mailto:handheldhermes@gmail.com)

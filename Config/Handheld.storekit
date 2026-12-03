@@ -1,0 +1,73 @@
+{
+  "appPolicies": {
+    "eula": "",
+    "policies": [
+      {
+        "locale": "en_US",
+        "policyText": "",
+        "policyURL": ""
+      }
+    ]
+  },
+  "identifier": "21500000",
+  "nonRenewingSubscriptions": [],
+  "products": [
+    {
+      "displayPrice": "29.99",
+      "familyShareable": true,
+      "internalID": "6500000002",
+      "localizations": [
+        {
+          "description": "All Pro features, forever.",
+          "displayName": "Handheld Pro Lifetime",
+          "locale": "en_US"
+        }
+      ],
+      "productID": "app.handheldforhermes.pro.lifetime",
+      "referenceName": "Lifetime",
+      "type": "NonConsumable"
+    }
+  ],
+  "settings": {
+    "_applicationInternalID": "6500000000",
+    "_developerTeamID": "ABCDE12345",
+    "_failTransactionsEnabled": false,
+    "_locale": "en_US",
+    "_storefront": "USA",
+    "_storeKitErrors": []
+  },
+  "subscriptionGroups": [
+    {
+      "id": "21500003",
+      "localizations": [],
+      "name": "Handheld Pro",
+      "subscriptions": [
+        {
+          "adHocOffers": [],
+          "codeOffers": [],
+          "displayPrice": "1.99",
+          "familyShareable": false,
+          "groupNumber": 1,
+          "internalID": "6500000004",
+          "localizations": [
+            {
+              "description": "All Pro features.",
+              "displayName": "Handheld Pro Monthly",
+              "locale": "en_US"
+            }
+          ],
+          "productID": "app.handheldforhermes.pro.monthly",
+          "recurringSubscriptionPeriod": "P1M",
+          "referenceName": "Monthly",
+          "subscriptionGroupID": "21500003",
+          "type": "RecurringSubscription",
+          "winbackOffers": []
+        }
+      ]
+    }
+  ],
+  "version": {
+    "major": 4,
+    "minor": 0
+  }
+}

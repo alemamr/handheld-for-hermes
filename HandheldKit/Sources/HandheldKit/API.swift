@@ -1,0 +1,270 @@
+import Foundation
+
+public protocol TokenStore: Sendable {
+    func load() async -> HermesTokens?
+    func save(_ tokens: HermesTokens?) async
+}
+
+public actor MemoryTokenStore: TokenStore {
+    private var t: HermesTokens?
+    public init(_ t: HermesTokens? = nil) { self.t = t }
+    public func load() -> HermesTokens? { t }
+    public func save(_ tokens: HermesTokens?) { t = tokens }
+}
+
+/// REST half of the gateway. Refreshes are single-flight: rotating one refresh token twice would sign the user out.
+public actor HermesAPI {
+    public nonisolated let base: URL
+    private let store: TokenStore
+    private let session: URLSession
+    private var refreshing: Task<HermesTokens, Error>?
+    private var closed = false
+
+    public init(base: URL, store: TokenStore) {
+        self.base = base
+        self.store = store
+        let c = URLSessionConfiguration.ephemeral
+        c.httpCookieStorage = nil
+        c.httpShouldSetCookies = false
+        c.urlCache = nil
+        c.timeoutIntervalForRequest = 25
+        c.waitsForConnectivity = false
+        // A redirect could carry a sign-in to another address. Hermes never needs one.
+        session = URLSession(configuration: c, delegate: NoRedirect(), delegateQueue: nil)
+    }
+
+    deinit { session.finishTasksAndInvalidate() }
+
+    /// Signing out: nothing still under way may finish, and a token renewed a moment too late is not kept.
+    public func close() async {
+        closed = true
+        refreshing?.cancel()
+        for t in await session.allTasks { t.cancel() }
+    }
+
+    public func accessToken() async throws -> String {
+        guard let t = await store.load() else { throw HermesError.signInRequired }
+        return t.needsRefresh() ? try await refresh(t).accessToken : t.accessToken
+    }
+
+    private func refresh(_ t: HermesTokens) async throws -> HermesTokens {
+        guard !closed else { throw CancellationError() }
+        if let r = refreshing { return try await r.value }
+        let task = Task { [session, base, store] () throws -> HermesTokens in
+            // Another caller may have rotated the token while this one was waiting for the store.
+            if let now = await store.load(), now.refreshToken != t.refreshToken, !now.needsRefresh() { return now }
+            guard !t.refreshToken.isEmpty else { throw HermesError.signInRequired }
+            var r = URLRequest(url: base.appending(path: "/auth/native/refresh"))
+            r.httpMethod = "POST"
+            r.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            r.httpBody = JSONValue.object(["refresh_token": .string(t.refreshToken), "provider": .string(t.provider)])
+                .data()
+            let (d, resp): (Data, URLResponse)
+            do { (d, resp) = try await session.data(for: r) } catch let e as URLError {
+                throw HermesError.unreachable(e.friendly)
+            }
+            let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            if code == 401 { throw HermesError.signInRequired }
+            guard code == 200, let v = try? JSONValue.parse(d), let fresh = HermesTokens(v) else {
+                throw HermesError.http(code, "")
+            }
+            try Task.checkCancellation()
+            await store.save(fresh)
+            return fresh
+        }
+        refreshing = task
+        defer { refreshing = nil }
+        return try await task.value
+    }
+
+    @discardableResult
+    public func call(
+        _ method: String, _ path: String, query: [String: String] = [:], body: JSONValue? = nil,
+        timeout: TimeInterval = 25
+    ) async throws -> JSONValue {
+        let d = try await raw(method, path, query: query, body: body, timeout: timeout)
+        if d.isEmpty { return .null }
+        do { return try JSONValue.parse(d) } catch { throw HermesError.notHermes }
+    }
+
+    public func raw(
+        _ method: String, _ path: String, query: [String: String] = [:], body: JSONValue? = nil,
+        timeout: TimeInterval = 25, retried: Bool = false
+    ) async throws -> Data {
+        var c = URLComponents(url: base, resolvingAgainstBaseURL: false)!
+        c.path = path
+        if !query.isEmpty {
+            c.queryItems = query.sorted { $0.key < $1.key }.map { .init(name: $0.key, value: $0.value) }
+            c.percentEncodedQuery = c.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        }
+        guard let url = c.url else { throw HermesError.badAddress }
+        guard !closed else { throw CancellationError() }
+        var r = URLRequest(url: url, timeoutInterval: timeout)
+        r.httpMethod = method
+        r.setValue("Bearer " + (try await accessToken()), forHTTPHeaderField: "Authorization")
+        if let body {
+            r.httpBody = body.data()
+            r.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
+        ConnectionLedger.shared.note(base, "Your Hermes")
+        let (d, resp): (Data, URLResponse)
+        do { (d, resp) = try await session.data(for: r) } catch let e as URLError {
+            if e.code == .cancelled { throw CancellationError() }
+            throw HermesError.unreachable(e.friendly)
+        }
+        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        if code == 401 {
+            guard !retried, let t = await store.load() else { throw HermesError.signInRequired }
+            _ = try await refresh(t)
+            return try await raw(method, path, query: query, body: body, timeout: timeout, retried: true)
+        }
+        guard (200..<300).contains(code) else {
+            let detail = (try? JSONValue.parse(d))?["detail"]
+            throw HermesError.http(code, detail?.string ?? detail?["message"].string ?? "")
+        }
+        return d
+    }
+
+    /// A single-use socket address. It must be used right away.
+    public func socketURL() async throws -> URL {
+        guard let ticket = try await call("POST", "/api/auth/ws-ticket", body: [:])["ticket"].string else {
+            throw HermesError.notHermes
+        }
+        var c = URLComponents(url: base, resolvingAgainstBaseURL: false)!
+        c.scheme = c.scheme == "https" ? "wss" : "ws"
+        c.path = "/api/ws"
+        c.queryItems = [.init(name: "ticket", value: ticket)]
+        guard let u = c.url else { throw HermesError.badAddress }
+        return u
+    }
+
+    // MARK: Sessions
+
+    public func sessions(limit: Int = 50, offset: Int = 0, archived: Bool = false) async throws -> [SessionRow] {
+        let v = try await call(
+            "GET", "/api/sessions",
+            query: [
+                "limit": "\(limit)", "offset": "\(offset)", "order": "recent",
+                "min_messages": "1", "archived": archived ? "only" : "exclude",
+            ])
+        return (v["sessions"].array ?? []).compactMap(SessionRow.init)
+    }
+
+    public func searchSessions(_ q: String) async throws -> [SearchHit] {
+        let v = try await call("GET", "/api/sessions/search", query: ["q": q, "limit": "30"])
+        return (v["results"].array ?? v["sessions"].array ?? []).compactMap(SearchHit.init)
+    }
+
+    /// Hermes fences every session edit with the revision it was made against, so two devices can't silently overwrite each other.
+    private func fence(_ id: String) async throws -> [String: JSONValue] {
+        let v = try await call("GET", "/api/sessions/\(id)/mutation-snapshot")
+        guard v["exists"].bool == true, let rev = v["runtime_revision"].int else {
+            throw HermesError.http(404, "That chat no longer exists.")
+        }
+        var f: [String: JSONValue] = [
+            "request_id": .string(UUID().uuidString.lowercased()), "expected_revision": .number(Double(rev)),
+        ]
+        if let g = v["runtime_generation"].int { f["expected_generation"] = .number(Double(g)) }
+        return f
+    }
+
+    public func updateSession(_ id: String, _ changes: [String: JSONValue]) async throws {
+        try await call("PATCH", "/api/sessions/\(id)", body: .object(try await fence(id).merging(changes) { $1 }))
+    }
+
+    public func deleteSession(_ id: String) async throws {
+        let f: [String: JSONValue]
+        do { f = try await fence(id) } catch HermesError.http(404, _) { return }
+        try await call("DELETE", "/api/sessions/\(id)", query: f.mapValues(\.display))
+    }
+
+    // MARK: Files
+
+    public func readText(_ path: String) async throws -> String? {
+        do {
+            let v = try await call("GET", "/api/fs/read-text", query: ["path": path])
+            // Hermes shows the first half megabyte here. Half a file read as a whole one would lose the rest.
+            guard v["truncated"].bool == true else { return v["text"].string }
+            let d = try await raw("GET", "/api/fs/download", query: ["path": path], timeout: 60)
+            return String(decoding: d, as: UTF8.self)
+        } catch HermesError.http(404, _) { return nil }
+    }
+
+    public func writeText(_ path: String, _ text: String) async throws {
+        try await call("POST", "/api/fs/write-text", body: ["path": .string(path), "content": .string(text)])
+    }
+
+    public func makeDirectory(_ path: String) async throws {
+        do { try await call("POST", "/api/files/mkdir", body: ["path": .string(path)]) } catch HermesError.http(409, _)
+        {}  // already there
+    }
+
+    public func list(_ path: String) async throws -> [FileEntry] {
+        do {
+            let v = try await call("GET", "/api/files", query: ["path": path])
+            return (v["entries"].array ?? []).compactMap(FileEntry.init)
+        } catch HermesError.http(404, _) { return [] }
+    }
+
+    public func deleteFile(_ path: String) async throws {
+        try await call("DELETE", "/api/files", body: ["path": .string(path)])
+    }
+
+    public func media(_ path: String) async throws -> Data? {
+        guard let s = try await call("GET", "/api/media", query: ["path": path], timeout: 60)["data_url"].string,
+            let i = s.firstIndex(of: ",")
+        else { return nil }
+        return Data(base64Encoded: String(s[s.index(after: i)...]))
+    }
+
+    // MARK: Automations
+
+    public func cronJobs() async throws -> [CronJob] {
+        let v = try await call("GET", "/api/cron/jobs")
+        return (v.array ?? v["jobs"].array ?? []).compactMap(CronJob.init)
+    }
+
+    public func cronRuns(_ id: String) async throws -> [CronRun] {
+        let v = try await call("GET", "/api/cron/jobs/\(id)/runs", query: ["limit": "20"])
+        return (v.array ?? v["runs"].array ?? []).compactMap(CronRun.init)
+    }
+
+    @discardableResult
+    public func createCron(
+        name: String, prompt: String, schedule: String, deliver: String = "local"
+    ) async throws -> CronJob? {
+        CronJob(
+            try await call(
+                "POST", "/api/cron/jobs",
+                body: [
+                    "name": .string(name), "prompt": .string(prompt),
+                    "schedule": .string(schedule), "deliver": .string(deliver),
+                ]))
+    }
+
+    public func updateCron(_ id: String, _ updates: JSONValue) async throws {
+        try await call("PUT", "/api/cron/jobs/\(id)", body: ["updates": updates])
+    }
+
+    public func cron(_ id: String, _ action: String) async throws {
+        try await call("POST", "/api/cron/jobs/\(id)/\(action)", timeout: 60)
+    }
+
+    public func deleteCron(_ id: String) async throws { try await call("DELETE", "/api/cron/jobs/\(id)") }
+
+    // MARK: System
+
+    public func status() async throws -> JSONValue { try await call("GET", "/api/status") }
+    public func systemStats() async throws -> JSONValue { try await call("GET", "/api/system/stats") }
+    public func usage(days: Int) async throws -> JSONValue {
+        try await call("GET", "/api/analytics/usage", query: ["days": "\(days)"])
+    }
+
+    public func skills() async throws -> [SkillRow] {
+        (try await call("GET", "/api/skills").array ?? []).compactMap(SkillRow.init)
+    }
+
+    public func setSkill(_ name: String, enabled: Bool) async throws {
+        try await call("PUT", "/api/skills/toggle", body: ["name": .string(name), "enabled": .bool(enabled)])
+    }
+}

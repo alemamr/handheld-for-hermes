@@ -1,0 +1,812 @@
+import Foundation
+
+public struct ToolRun: Hashable, Sendable {
+    public enum State: Hashable, Sendable { case running, done, failed }
+    public var name: String, detail: String, output: String, state: State, seconds: Double?, diff: String?,
+        imagePath: String?
+    /// 0 to 1, when the tool says how far it is.
+    public var progress: Double?
+    public var note = ""
+    /// What Hermes found suspicious in the output, if anything.
+    public var risk: String?
+
+    public init(
+        name: String, detail: String, output: String = "", state: State = .running, seconds: Double? = nil,
+        diff: String? = nil, imagePath: String? = nil
+    ) {
+        self.name = name
+        self.detail = detail
+        self.output = output
+        self.state = state
+        self.seconds = seconds
+        self.diff = diff
+        self.imagePath = imagePath
+    }
+
+    public var kind: WorkKind { WorkKind(tool: name) }
+
+    /// "Read README.md", "Searching for “flights”": what it did, in words.
+    public var headline: String {
+        let k = kind
+        let live = state == .running
+        if detail.isEmpty {
+            return k == .other
+                ? (live ? "Using " : "Used ") + name.replacingOccurrences(of: "_", with: " ") : live ? k.now : k.past
+        }
+        switch k {
+        case .terminal: return (live ? "Running " : "Ran ") + detail
+        case .search: return (live ? "Searching for " : "Searched for ") + "“\(detail)”"
+        case .browser: return (live ? "Visiting " : "Visited ") + detail
+        case .page, .read: return (live ? "Reading " : "Read ") + detail
+        case .edit: return (live ? "Editing " : "Edited ") + detail
+        case .code: return live ? "Running code" : "Ran code"
+        case .helper: return (live ? "Starting: " : "Helper: ") + detail
+        case .skill: return (live ? "Using skill " : "Used skill ") + detail
+        case .other:
+            return (live ? "Using " : "Used ") + name.replacingOccurrences(of: "_", with: " ") + ": " + detail
+        default: return (live ? k.now : k.past) + ": " + detail
+        }
+    }
+
+    /// Lines added and removed, read from the change itself.
+    public var changed: (added: Int, removed: Int) {
+        var added = 0
+        var removed = 0
+        for l in (diff ?? "").split(separator: "\n") {
+            if l.hasPrefix("+"), !l.hasPrefix("+++") { added += 1 }
+            if l.hasPrefix("-"), !l.hasPrefix("---") { removed += 1 }
+        }
+        return (added, removed)
+    }
+}
+
+public struct ChatItem: Identifiable, Hashable, Sendable {
+    public enum Delivery: Hashable, Sendable { case sending, queued, sent, failed(String) }
+    public enum Content: Hashable, Sendable {
+        case user(text: String, attachments: [String], delivery: Delivery)
+        case assistant(text: String, streaming: Bool)
+        case tool(ToolRun)
+        case notice(String, isError: Bool)
+        /// The model's reasoning, when it shares it.
+        case thought(String, streaming: Bool)
+        /// One of Hermes's commands and its answer. Nothing while it runs.
+        case command(String, output: String?)
+        /// Something that came from beside the conversation: a side question, a background task, a lesson learned.
+        case aside(title: String, text: String, symbol: String)
+    }
+    public var id: String
+    public var content: Content
+    public var date: Date?
+    public init(id: String, content: Content, date: Date? = nil) {
+        self.id = id
+        self.content = content
+        self.date = date
+    }
+}
+
+public struct PendingPrompt: Identifiable, Hashable, Sendable {
+    public struct Question: Identifiable, Hashable, Sendable {
+        public var id: String, text: String, choices: [String], multiSelect: Bool
+    }
+
+    public enum Kind: Hashable, Sendable {
+        case approval(command: String, reason: String, choices: [String])
+        case questions([Question])
+        case secret(prompt: String, isSudo: Bool)
+    }
+
+    public enum Route: Hashable, Sendable { case prompt(generation: Int), request }
+    public var id: String, kind: Kind, route: Route
+    public init(id: String, kind: Kind, route: Route) {
+        self.id = id
+        self.kind = kind
+        self.route = route
+    }
+
+    /// `approval.request` / `clarify.request` events and the `prompts` list of a snapshot share this shape.
+    public init?(prompt v: JSONValue) {
+        guard let id = v["prompt_id"].string else { return nil }
+        let route = Route.prompt(generation: v["execution_generation"].int ?? 0)
+        switch v["kind"].string {
+        case "clarify":
+            self.init(
+                id: id,
+                kind: .questions([
+                    Question(
+                        id: "answer", text: v["question"].string ?? "Hermes has a question.",
+                        choices: v["choices"].array?.compactMap(\.string) ?? [],
+                        multiSelect: v["multi_select"].bool ?? false)
+                ]), route: route)
+        default:
+            self.init(
+                id: id,
+                kind: .approval(
+                    command: v["command"].string ?? "", reason: v["description"].string ?? "",
+                    choices: v["choices"].array?.compactMap(\.string) ?? ["once", "deny"]), route: route)
+        }
+    }
+
+    public init?(request q: ServerQuestion) {
+        switch q.method {
+        case "approval":
+            let cmd = q.params["command"].string ?? q.params["path"].string ?? q.params["host"].string ?? ""
+            self.init(
+                id: q.id,
+                kind: .approval(
+                    command: cmd, reason: q.params["description"].string ?? q.params["label"].string ?? "",
+                    choices: q.params["choices"].array?.compactMap(\.string) ?? ["once", "deny"]), route: .request)
+        case "clarify":
+            let qs = (q.params["questions"].array ?? []).map {
+                Question(
+                    id: $0["qid"].string ?? "", text: $0["question"].string ?? "",
+                    choices: $0["choices"].array?.compactMap(\.string) ?? [],
+                    multiSelect: $0["multi_select"].bool ?? false)
+            }
+            guard !qs.isEmpty else { return nil }
+            self.init(id: q.id, kind: .questions(qs), route: .request)
+        case "sudo", "secret":
+            self.init(
+                id: q.id,
+                kind: .secret(
+                    prompt: q.params["prompt"].string ?? q.params["command"].string ?? q.params["env_var"].string ?? "",
+                    isSudo: q.method == "sudo"), route: .request)
+        default: return nil
+        }
+    }
+}
+
+public struct TodoItem: Identifiable, Hashable, Sendable {
+    public var id: String, text: String, status: String
+    static func parse(_ v: JSONValue) -> [TodoItem] {
+        (v.array ?? []).enumerated().compactMap { i, t in
+            guard let text = t["content"].string ?? t["text"].string ?? t.string else { return nil }
+            return TodoItem(
+                id: t["id"].display.isEmpty ? "\(i)" : t["id"].display, text: text,
+                status: t["status"].string ?? "pending")
+        }
+    }
+}
+
+/// Everything one chat screen shows, built from a snapshot and then kept current by events.
+/// A value type with no I/O, so every rule here is unit tested.
+public struct Transcript: Sendable, Equatable {
+    public private(set) var items: [ChatItem] = [] { didSet { version &+= 1 } }
+    /// Changes whenever `items` does, so views can react without comparing a whole conversation.
+    public private(set) var version = 0
+    public private(set) var isRunning = false
+    public private(set) var generation = 0
+    public private(set) var lastSeq = 0
+    public private(set) var epoch = ""
+    public private(set) var prompts: [PendingPrompt] = []
+    public private(set) var todos: [TodoItem] = []
+    public private(set) var activity = ""
+    public private(set) var model = ""
+    public private(set) var title = ""
+    public private(set) var contextPercent: Int?
+    /// Set when events were missed; the owner replays or reloads, then clears it.
+    public private(set) var needsReplay = false
+    public private(set) var agents: [AgentRun] = []
+    /// When the turn that is running began, and how often the model has been asked in it.
+    public private(set) var turnStartedAt: Date?
+    public private(set) var round = 0
+    public private(set) var tokensPerSecond: Double?
+    /// How hard the model thinks, whether this chat runs commands without asking, and whether it uses the fast lane.
+    public private(set) var effort = ""
+    public private(set) var allowsAll = false
+    public private(set) var fast = false
+    /// A standing goal, loop or heartbeat, in a few words each.
+    public private(set) var standing: [String] = []
+
+    private var thoughtID: String?
+    private var hasThought = false
+    private var finished: [String] = []
+    private var streamID: String?
+    private var streamScalars = 0
+
+    public init() {}
+
+    // MARK: Snapshot
+
+    public mutating func load(_ v: JSONValue) {
+        let local = items.filter {
+            if case .user(_, _, let d) = $0.content { return d != .sent }
+            return false
+        }
+        items = []
+        let rows = v["display_messages"].array ?? v["messages"].array ?? []
+        var taken = Set<String>()
+        for (i, row) in rows.enumerated() {
+            if row["role"].string == "assistant",
+                let r = row["reasoning"].string?.trimmingCharacters(in: .whitespacesAndNewlines), !r.isEmpty
+            {
+                let id = "th" + (row["row_id"].int.map(String.init) ?? "i\(i)")
+                if taken.insert(id).inserted {
+                    items.append(
+                        ChatItem(
+                            id: id, content: .thought(r, streaming: false), date: HermesDate.parse(row["timestamp"])))
+                }
+            }
+            guard var it = Self.item(from: row, index: i) else { continue }
+            if !taken.insert(it.id).inserted {
+                it.id += "~\(i)"
+                taken.insert(it.id)
+            }
+            items.append(it)
+        }
+        isRunning = v["running"].bool ?? false
+        generation = v["execution_generation"].int ?? generation
+        lastSeq = v["last_sequence"].int ?? 0
+        epoch = v["replay_epoch"].string ?? ""
+        prompts = (v["prompts"].array ?? []).compactMap(PendingPrompt.init(prompt:))
+        for r in v["open_requests"].array ?? [] {
+            if let id = r["id"].string, let m = r["method"].string {
+                add(PendingPrompt(request: .init(id: id, method: m, params: r["params"])))
+            }
+        }
+        todos = TodoItem.parse(v["todo_state"]["todos"])
+        model = v["info"]["model"].string ?? model
+        title = v["info"]["title"].string ?? title
+        takeSettings(v["info"])
+        streamID = nil
+        streamScalars = 0
+        thoughtID = nil
+        finished = []
+        needsReplay = false
+        standing = Self.standing(v["control"])
+        if isRunning {
+            turnStartedAt = turnStartedAt ?? items.last { if case .user = $0.content { true } else { false } }?.date
+        } else {
+            activity = ""
+            turnStartedAt = nil
+            agents.removeAll { !$0.isActive }
+        }
+        notePending(v["pending"])
+        // Messages still on their way to the computer must survive a reload.
+        for it in local where !items.contains(where: { $0.id == it.id }) { append(it) }
+    }
+
+    static func item(from row: JSONValue, index: Int) -> ChatItem? {
+        if row["display_kind"].string == "hidden" { return nil }
+        let text = row["display_content"].string ?? row["text"].string ?? flatten(row["content"])
+        let date = HermesDate.parse(row["timestamp"])
+        let id = row["row_id"].int.map { "r\($0)" } ?? "i\(index)"
+        switch row["role"].string {
+        case "user":
+            let (body, files) = splitAttachments(text)
+            guard !body.isEmpty || !files.isEmpty else { return nil }
+            return ChatItem(
+                id: row["display_metadata"]["submission_id"].string ?? id,
+                content: .user(text: body, attachments: files, delivery: .sent), date: date)
+        case "assistant":
+            let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            return t.isEmpty ? nil : ChatItem(id: id, content: .assistant(text: t, streaming: false), date: date)
+        case "tool":
+            let out = flatten(row["content"])
+            let failed = looksFailed(out)
+            return ChatItem(
+                id: row["tool_call_id"].string.map { "t" + $0 } ?? id,
+                content: .tool(
+                    ToolRun(
+                        name: row["name"].string ?? row["tool_name"].string ?? "tool", detail: detail(row),
+                        output: WorkSubject.plain(String(out.prefix(20_000))), state: failed ? .failed : .done,
+                        diff: row["inline_diff"].string.map(WorkSubject.diff), imagePath: row["image_path"].string)),
+                date: date)
+        default: return nil
+        }
+    }
+
+    static func flatten(_ v: JSONValue) -> String {
+        if let s = v.string { return s }
+        guard let parts = v.array else { return "" }
+        return parts.compactMap { p in
+            p.string ?? p["text"].string ?? (p["type"].string?.contains("image") == true ? "[image]" : nil)
+        }.joined(separator: "\n")
+    }
+
+    /// Hermes stores image messages with a machine description in front of what the person typed.
+    static func splitAttachments(_ text: String) -> (String, [String]) {
+        guard text.hasPrefix("[The user sent an image"), let end = text.range(of: "~]", options: .backwards) else {
+            return (text, [])
+        }
+        let head = text[..<end.lowerBound]
+        let name =
+            head.split(whereSeparator: { "/ ".contains($0) })
+            .last(where: { $0.contains(".") })
+            .map(String.init) ?? "Image"
+        return (text[end.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines), [name])
+    }
+
+    static func looksFailed(_ out: String) -> Bool {
+        guard out.hasPrefix("{"), out.utf8.count < 60_000, let v = try? JSONValue.parse(out) else { return false }
+        if let e = v["error"].string, !e.isEmpty { return true }
+        if let c = v["exit_code"].int { return c != 0 }
+        return false
+    }
+
+    static func detail(_ v: JSONValue) -> String {
+        WorkSubject.of(v["name"].string ?? v["tool_name"].string ?? "", v)
+    }
+
+    static func standing(_ c: JSONValue) -> [String] {
+        var out: [String] = []
+        for (key, word) in [("goal", "Goal"), ("loop", "Loop"), ("heartbeat", "Heartbeat")] {
+            let g = c[key]
+            guard g.object != nil else { continue }
+            let state = g["status"].string ?? g["state"].string ?? ""
+            if ["done", "cleared", "achieved", "stopped", "complete"].contains(state) { continue }
+            let text = g["text"].string ?? g["goal"].string ?? g["prompt"].string ?? ""
+            out.append(text.isEmpty ? word : "\(word): \(WorkSubject.line(text).prefix(80))")
+        }
+        return out
+    }
+
+    /// The screen is keyed by id, so two items must never share one, whatever the server sends.
+    private mutating func append(_ item: ChatItem) {
+        var i = item
+        if items.contains(where: { $0.id == i.id }) {
+            var n = 2
+            while items.contains(where: { $0.id == "\(item.id)~\(n)" }) { n += 1 }
+            i.id = "\(item.id)~\(n)"
+        }
+        items.append(i)
+    }
+
+    // MARK: Local sends
+
+    public mutating func addLocal(id: String, text: String, attachments: [String], date: Date) {
+        guard !items.contains(where: { $0.id == id }) else { return }
+        append(ChatItem(id: id, content: .user(text: text, attachments: attachments, delivery: .sending), date: date))
+    }
+
+    public mutating func setDelivery(_ id: String, _ d: ChatItem.Delivery) {
+        guard let i = items.firstIndex(where: { $0.id == id }), case .user(let t, let a, _) = items[i].content else {
+            return
+        }
+        items[i].content = .user(text: t, attachments: a, delivery: d)
+    }
+
+    public mutating func remove(_ id: String) { items.removeAll { $0.id == id } }
+    public mutating func removePrompt(_ id: String) { prompts.removeAll { $0.id == id } }
+
+    public mutating func add(_ p: PendingPrompt?) {
+        guard let p else { return }
+        prompts.removeAll { $0.id == p.id }
+        prompts.append(p)
+    }
+
+    // MARK: Events
+
+    /// Replayed and live events go through the same path; numbers already seen are ignored.
+    public mutating func apply(_ e: GatewayEvent) {
+        if let s = e.seq {
+            if let ep = e.epoch, !epoch.isEmpty, ep != epoch {
+                needsReplay = true
+                return
+            }
+            if s <= lastSeq { return }
+            if lastSeq > 0, s > lastSeq + 1 { needsReplay = true }
+            lastSeq = s
+            if epoch.isEmpty, let ep = e.epoch { epoch = ep }
+        }
+        if let g = e.generation, g > generation { generation = g }
+        let p = e.payload
+        switch e.type {
+        case "message.start":
+            isRunning = true
+            activity = "Thinking"
+            turnStartedAt = .now
+            round = 0
+            hasThought = false
+            agents.removeAll { !$0.isActive }
+            endStream()
+        case "message.delta": delta(p)
+        case "message.interim":
+            if !(p["already_streamed"].bool ?? false), let t = p["text"].string, !t.isEmpty {
+                endStream()
+                append(
+                    ChatItem(id: "m\(e.seq ?? items.count)", content: .assistant(text: t, streaming: false), date: .now)
+                )
+            }
+        case "message.complete": complete(p, seq: e.seq)
+        case "agent.step":
+            round = p["iteration"].int ?? round
+            hasThought = false
+        case "thinking.delta":
+            if streamID == nil, isRunning, let s = p["text"].string, !s.isEmpty { activity = "Thinking" }
+        case "reasoning.delta": think(p, seq: e.seq)
+        case "reasoning.available":
+            // The whole thought once more, for models that don't send it bit by bit.
+            if isRunning, !hasThought { think(p, seq: e.seq) }
+            endThought()
+        case "tool.generating":
+            endStream()
+            activity = Self.verb(p["name"].string ?? "")
+        case "tool.start":
+            endStream()
+            hasThought = false
+            let name = p["name"].string ?? "tool"
+            activity = Self.verb(name)
+            upsertTool(p["tool_id"].string ?? "\(e.seq ?? 0)") { run in
+                run.name = name
+                run.detail = Self.detail(p)
+                run.state = .running
+            }
+        case "tool.progress":
+            let id = p["tool_id"].string ?? ""
+            if items.contains(where: { $0.id == "t" + id }) {
+                upsertTool(id) { run in
+                    if let n = p["percent"].number { run.progress = min(1, max(0, n / 100)) }
+                    if let m = p["message"].string { run.note = m }
+                }
+            }
+            if let m = p["message"].string, !m.isEmpty { activity = m }
+        case "tool.output_risk":
+            let id = p["tool_id"].string ?? ""
+            if let r = p["risk"].string, r != "none", r != "low", items.contains(where: { $0.id == "t" + id }) {
+                let found = (p["findings"].array ?? []).compactMap(\.string).prefix(3).joined(separator: ", ")
+                upsertTool(id) { $0.risk = found.isEmpty ? r : found }
+            }
+        case "browser.progress": if let m = p["message"].string, isRunning, !m.isEmpty { activity = m }
+        case "subagent.spawn_requested", "subagent.start", "subagent.progress", "subagent.thinking", "subagent.tool",
+            "subagent.complete":
+            let id = AgentRun.key(p)
+            if let i = agents.firstIndex(where: { $0.id == id }) {
+                // A late frame must not bring a finished helper back to life.
+                if agents[i].isActive || e.type == "subagent.complete" { agents[i].take(p, event: e.type) }
+            } else if agents.count < 64 {
+                var a = AgentRun(id: id, goal: p["goal"].string ?? "Helper")
+                a.take(p, event: e.type)
+                agents.append(a)
+            }
+        case "tool.complete":
+            let out =
+                p["result_text"].string ?? p["result"].string ?? p["summary"].string
+                ?? (p["result"].isNull ? "" : p["result"].display)
+            let failed = p["is_error"].bool ?? Self.looksFailed(out)
+            upsertTool(p["tool_id"].string ?? "\(e.seq ?? 0)") { run in
+                run.name = p["name"].string ?? run.name
+                if run.detail.isEmpty { run.detail = Self.detail(p) }
+                run.output = WorkSubject.plain(String(out.prefix(20_000)))
+                run.state = failed ? .failed : .done
+                run.progress = nil
+                run.seconds = p["duration_s"].number
+                run.diff = p["inline_diff"].string.map(WorkSubject.diff)
+                run.imagePath = p["image_path"].string
+            }
+            trimOldOutput(p["tool_id"].string ?? "\(e.seq ?? 0)")
+            if let t = p["todos"].array { todos = TodoItem.parse(.array(t)) }
+            activity = "Thinking"
+        case "todo.updated": todos = TodoItem.parse(p["todos"])
+        case "approval.request", "clarify.request":
+            add(PendingPrompt(prompt: p))
+            activity = e.type == "approval.request" ? "Waiting for your approval" : "Waiting for your answer"
+        case "approval.settled", "clarify.settled":
+            if let id = p["prompt_id"].string { removePrompt(id) }
+        case "approval.cancelled":
+            let gone = Set((p["request_ids"].array ?? []).compactMap(\.string))
+            prompts.removeAll { gone.contains($0.id) }
+        case "request.cancel":
+            if let id = p["id"].string { removePrompt(id) }
+        case "session.info":
+            if let m = p["model"].string, !m.isEmpty { model = m }
+            if let r = p["running"].bool {
+                isRunning = r
+                if !r { activity = "" }
+            }
+            if let t = p["title"].string, !t.isEmpty { title = t }
+            takeSettings(p)
+            notePending(p["pending"])
+        case "session.title": if let t = p["title"].string { title = t }
+        case "session.usage":
+            let used = p["context_tokens"].number ?? 0
+            let cap = p["context_length"].number ?? 0
+            if cap > 0, used > 0 { contextPercent = min(100, (used / cap * 100).rounded().clampedInt) }
+            if let s = p["tokens_per_s"].number, s > 0 { tokensPerSecond = s }
+        case "status.update": status(p, seq: e.seq)
+        case "moa.progress", "moa.phase", "moa.aggregating":
+            let n = p["refs_done"].int
+            let all = p["refs_total"].int
+            if let n, let all, n < all {
+                activity = "Comparing models, \(n) of \(all)"
+            } else {
+                activity = "Combining the answers"
+            }
+        case "session.control.update": standing = Self.standing(p["control"])
+        case "btw.complete":
+            aside(
+                p["question"].string.map { "Side question: \($0)" } ?? "Side question", p,
+                "bubble.left.and.bubble.right", e.seq)
+        case "background.complete": aside("Background task finished", p, "moon.stars", e.seq)
+        case "review.summary": aside("Learned from this", p, "brain.head.profile", e.seq)
+        case "preview.open":
+            if let u = p["url"].string, !u.isEmpty {
+                aside(
+                    p["label"].string.flatMap { $0.isEmpty ? nil : $0 } ?? "Opened", ["text": .string(u)], "safari",
+                    e.seq)
+            }
+        case "notification.show":
+            if let t = p["text"].string, !t.isEmpty, ["warning", "error", "critical"].contains(p["level"].string ?? "")
+            {
+                append(
+                    ChatItem(
+                        id: "n\(e.seq ?? items.count)", content: .notice(t, isError: p["level"].string != "warning"),
+                        date: .now))
+            }
+        case "error":
+            append(
+                ChatItem(
+                    id: "e\(e.seq ?? items.count)",
+                    content: .notice(p["message"].string ?? "Something went wrong.", isError: true), date: .now))
+        default: break
+        }
+    }
+
+    public mutating func replayed(upTo seq: Int, epoch e: String) {
+        lastSeq = max(lastSeq, seq)
+        epoch = e
+        needsReplay = false
+    }
+
+    /// A task can run for hours. What its older steps printed is cut short so the phone's memory isn't filled by it;
+    /// opening the chat again brings it back.
+    private mutating func trimOldOutput(_ id: String) {
+        guard finished.last != id else { return }
+        finished.append(id)
+        guard finished.count > 80 else { return }
+        let old = "t" + finished.removeFirst()
+        guard let i = items.firstIndex(where: { $0.id == old }), case .tool(var run) = items[i].content,
+            run.output.utf8.count > 2000
+        else { return }
+        run.output = String(run.output.prefix(2000)) + "…"
+        items[i].content = .tool(run)
+    }
+
+    private mutating func notePending(_ v: JSONValue) {
+        guard let rows = v.array else { return }
+        for r in rows {
+            guard let id = r["input_id"].string else { continue }
+            let queued = r["status"].string == "queued"
+            if items.contains(where: { $0.id == id }) {
+                setDelivery(id, queued ? .queued : .sent)
+            } else if let t = r["text"].string, !t.isEmpty {
+                let (body, files) = Self.splitAttachments(t)
+                append(
+                    ChatItem(
+                        id: id, content: .user(text: body, attachments: files, delivery: queued ? .queued : .sent),
+                        date: .now))
+            }
+        }
+    }
+
+    private mutating func takeSettings(_ v: JSONValue) {
+        if let e = v["reasoning_effort"].string { effort = e }
+        if let y = v["yolo"].bool { allowsAll = y }
+        if let f = v["fast"].bool { fast = f }
+    }
+
+    private mutating func think(_ p: JSONValue, seq: Int?) {
+        guard let text = p["text"].string, !text.isEmpty else { return }
+        hasThought = true
+        isRunning = true
+        if streamID == nil { activity = "Thinking" }
+        if let id = thoughtID, let i = items.lastIndex(where: { $0.id == id }),
+            case .thought(let t, _) = items[i].content
+        {
+            items[i].content = .thought(String((t + text).suffix(40_000)), streaming: true)
+            return
+        }
+        endStream()
+        let id = "th" + (seq.map { "s\($0)" } ?? "\(items.count)")
+        thoughtID = id
+        append(ChatItem(id: id, content: .thought(text, streaming: true), date: .now))
+    }
+
+    private mutating func endThought() {
+        if let id = thoughtID, let i = items.lastIndex(where: { $0.id == id }),
+            case .thought(let t, _) = items[i].content
+        {
+            items[i].content = .thought(t.trimmingCharacters(in: .whitespacesAndNewlines), streaming: false)
+        }
+        thoughtID = nil
+    }
+
+    private mutating func status(_ p: JSONValue, seq: Int?) {
+        let text = WorkSubject.plain(p["text"].string ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        switch p["kind"].string {
+        case "compacting", "compressing": activity = "Making room by summarizing earlier messages"
+        case "compacted", "ready":
+            if !isRunning { activity = "" }
+            if p["kind"].string == "compacted", !text.isEmpty {
+                append(ChatItem(id: "st\(seq ?? items.count)", content: .notice(text, isError: false), date: .now))
+            }
+        case "fallback":
+            if !text.isEmpty {
+                append(ChatItem(id: "st\(seq ?? items.count)", content: .notice(text, isError: false), date: .now))
+            }
+        default: if isRunning, !text.isEmpty { activity = text }
+        }
+    }
+
+    private mutating func aside(_ title: String, _ p: JSONValue, _ symbol: String, _ seq: Int?) {
+        let text = WorkSubject.plain(p["text"].string ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        // Hermes decorates these for a terminal.
+        let clean = text.drop { !$0.isLetter && !$0.isNumber && $0 != "#" && $0 != "-" && $0 != "*" && $0 != "`" }
+        append(
+            ChatItem(
+                id: "as\(p["task_id"].string ?? "")\(seq ?? items.count)",
+                content: .aside(title: title, text: String(clean.isEmpty ? Substring(text) : clean), symbol: symbol),
+                date: .now))
+    }
+
+    // MARK: Commands
+
+    public mutating func addCommand(id: String, _ text: String) {
+        append(ChatItem(id: id, content: .command(text, output: nil), date: .now))
+    }
+
+    public mutating func finishCommand(_ id: String, output: String) {
+        guard let i = items.lastIndex(where: { $0.id == id }), case .command(let c, _) = items[i].content else {
+            return
+        }
+        items[i].content = .command(c, output: output)
+    }
+
+    /// Helpers that were already running when this phone joined.
+    public mutating func join(_ rows: [JSONValue]) {
+        for r in rows where !agents.contains(where: { $0.id == AgentRun.key(r) }) {
+            var a = AgentRun(id: AgentRun.key(r), goal: r["goal"].string ?? "Helper")
+            a.take(r, event: "")
+            if a.isActive { agents.append(a) }
+        }
+    }
+
+    /// Steps since the last thing the person said.
+    public var steps: [ToolRun] {
+        var out: [ToolRun] = []
+        for i in items.reversed() {
+            if case .user = i.content { break }
+            if case .tool(let r) = i.content { out.append(r) }
+        }
+        return out.reversed()
+    }
+
+    public var live: LiveStatus? {
+        guard isRunning || !prompts.isEmpty else { return nil }
+        let s = steps
+        let current = s.last { $0.state == .running }
+        return LiveStatus(
+            kind: current?.kind,
+            text: !prompts.isEmpty
+                ? "Waiting for you" : current?.headline ?? (activity.isEmpty ? "Writing the answer" : activity),
+            steps: s.count, startedAt: turnStartedAt, helpers: agents.filter(\.isActive).count,
+            planDone: todos.filter { $0.status == "completed" }.count, planTotal: todos.count, waiting: !prompts.isEmpty
+        )
+    }
+
+    private mutating func delta(_ p: JSONValue) {
+        guard let text = p["text"].string, !text.isEmpty else { return }
+        endThought()
+        isRunning = true
+        activity = ""
+        let id = "a" + (p["turn_id"].string ?? "live") + ".\(p["segment"].int ?? 0)"
+        if id != streamID {
+            endStream()
+            streamID = id
+            if let i = items.lastIndex(where: { $0.id == id }), case .assistant(let t, _) = items[i].content {
+                streamScalars = t.unicodeScalars.count
+            } else {
+                streamScalars = 0
+                append(ChatItem(id: id, content: .assistant(text: "", streaming: true), date: .now))
+            }
+        }
+        guard let i = items.lastIndex(where: { $0.id == id }), case .assistant(var t, _) = items[i].content else {
+            return
+        }
+        var add = Substring(text)
+        if let off = p["offset"].int {
+            // Offsets count Unicode scalars. An overlap is a repeat; a hole means earlier text is still on its way.
+            if off < streamScalars {
+                add = Substring(String(String.UnicodeScalarView(text.unicodeScalars.dropFirst(streamScalars - off))))
+            } else if off > streamScalars {
+                streamScalars = off
+            }
+        }
+        guard !add.isEmpty else { return }
+        t += add
+        streamScalars += add.unicodeScalars.count
+        items[i].content = .assistant(text: t, streaming: true)
+    }
+
+    private mutating func endStream() {
+        endThought()
+        if let id = streamID, let i = items.lastIndex(where: { $0.id == id }),
+            case .assistant(let t, _) = items[i].content
+        {
+            if t.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                items.remove(at: i)
+            } else {
+                items[i].content = .assistant(text: t, streaming: false)
+            }
+        }
+        streamID = nil
+        streamScalars = 0
+    }
+
+    private mutating func complete(_ p: JSONValue, seq: Int?) {
+        let final = (p["text"].string ?? Self.flatten(p["text"])).trimmingCharacters(in: .whitespacesAndNewlines)
+        if !final.isEmpty {
+            if let id = streamID, let i = items.lastIndex(where: { $0.id == id }) {
+                items[i].content = .assistant(text: final, streaming: false)
+            } else if let last = answerToLastQuestion, last.trimmingCharacters(in: .whitespacesAndNewlines) == final {
+                // Already shown.
+            } else {
+                append(
+                    ChatItem(
+                        id: "m\(seq ?? items.count)", content: .assistant(text: final, streaming: false), date: .now))
+            }
+            streamID = nil
+            streamScalars = 0
+        } else {
+            endStream()
+        }
+        endThought()
+        isRunning = false
+        activity = ""
+        turnStartedAt = nil
+        round = 0
+        // A finished turn can't be waiting for an answer any more.
+        prompts.removeAll {
+            if case .prompt(let g) = $0.route { return g <= generation }
+            return false
+        }
+        for i in items.indices {
+            if case .tool(var r) = items[i].content, r.state == .running {
+                r.state = .done
+                items[i].content = .tool(r)
+            }
+        }
+        switch p["status"].string {
+        case "interrupted":
+            append(ChatItem(id: "s\(seq ?? items.count)", content: .notice("Stopped", isError: false), date: .now))
+        case "error", "failed":
+            let why = p["error"].string ?? p["failure_reason"].string ?? ""
+            append(
+                ChatItem(
+                    id: "s\(seq ?? items.count)",
+                    content: .notice(why.isEmpty ? "Hermes stopped before finishing." : why, isError: true), date: .now)
+            )
+        default: break
+        }
+    }
+
+    /// Only since the last question: the same short answer can be right twice.
+    private var answerToLastQuestion: String? {
+        for i in items.reversed() {
+            switch i.content {
+            case .assistant(let t, _): return t
+            case .user(_, _, .sent): return nil
+            default: continue
+            }
+        }
+        return nil
+    }
+
+    private mutating func upsertTool(_ id: String, _ change: (inout ToolRun) -> Void) {
+        let key = "t" + id
+        if let i = items.lastIndex(where: { $0.id == key }), case .tool(var r) = items[i].content {
+            change(&r)
+            items[i].content = .tool(r)
+        } else {
+            var r = ToolRun(name: "tool", detail: "")
+            change(&r)
+            append(ChatItem(id: key, content: .tool(r), date: .now))
+        }
+    }
+
+    public static func verb(_ tool: String) -> String {
+        if tool.isEmpty { return "Working" }
+        let k = WorkKind(tool: tool)
+        return k == .other ? "Using " + tool.replacingOccurrences(of: "_", with: " ") : k.now
+    }
+}
