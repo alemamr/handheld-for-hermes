@@ -72,10 +72,11 @@ def note(text):
     say(f"  \033[33m•\033[0m {text}")
 
 
-def run(cmd, timeout=60, stdin=None):
+def run(cmd, timeout=60, stdin=None, quiet=False):
+    """(exit code, what it said). Quiet leaves out warnings, for when the answer itself matters."""
     try:
         r = subprocess.run(cmd, capture_output=True, encoding="utf-8", errors="replace", timeout=timeout, input=stdin)
-        return r.returncode, (r.stdout or "") + (r.stderr or "")
+        return r.returncode, (r.stdout or "") + ("" if quiet else r.stderr or "")
     except subprocess.TimeoutExpired as e:
         text = lambda x: x.decode("utf-8", "replace") if isinstance(x, bytes) else x or ""
         return 124, text(e.stdout) + text(e.stderr)
@@ -83,13 +84,13 @@ def run(cmd, timeout=60, stdin=None):
         return 127, str(e)
 
 
-def hermes(*args, timeout=180, stdin=None):
+def hermes(*args, timeout=180, stdin=None, quiet=False):
     exe = os.environ.get("HANDHELD_HERMES") or shutil.which("hermes") or sys.argv[0]
-    return run([exe, *args], timeout, stdin)
+    return run([exe, *args], timeout, stdin, quiet)
 
 
 def setting(key):
-    code, out = hermes("config", "get", key)
+    code, out = hermes("config", "get", key, quiet=True)
     line = next((x.strip() for x in reversed(out.splitlines()) if x.strip()), "")
     return "" if code or line.lower() in ("none", "null", "(not set)", "not set") else line.strip("'\"")
 
@@ -311,19 +312,37 @@ class Setup:
             pause("Press Return to restart Hermes now.")
         else:
             note("Restarting Hermes so the changes take effect.")
-        code, out = hermes("gateway", "restart", timeout=300)
-        if code and not alive(self.local):
-            hermes("gateway", "start", timeout=120)
-        wait_for("Waiting for Hermes to come back.", lambda: alive(self.local), seconds=180)
+        hermes("gateway", "restart", timeout=300)
+        self.come_back()
         self.restart = False
         done("Hermes restarted")
 
+    def come_back(self):
+        """Hermes that runs in a window, not as a service, was only stopped by the restart."""
+        if self.answers(90):
+            return
+        hermes("gateway", "start", timeout=120)
+        if self.answers(90):
+            return
+        wait_for("Restart the container Hermes runs in. This carries on by itself if it stays open; "
+                 "otherwise run `hermes handheld` again." if CONTAINER else
+                 "Start Hermes again the way you usually do, for example with `hermes gateway run` in another window. "
+                 "This carries on by itself. (`hermes gateway install` makes Hermes start by itself from then on.)",
+                 lambda: alive(self.local))
+
+    def answers(self, seconds):
+        end = time.time() + seconds
+        while time.time() < end:
+            if alive(self.local):
+                return True
+            time.sleep(2)
+        return False
+
     def verify(self):
-        st = alive(self.local)
-        if not st:
+        if not alive(self.local):
             note("Hermes isn't answering. Starting it.")
             hermes("gateway", "start", timeout=120)
-            st = wait_for("Waiting for Hermes to start.", lambda: alive(self.local), seconds=120)
+            self.come_back()
         if not alive(self.address):
             wait_for("Getting the secure address ready. The first time can take a minute.",
                      lambda: alive(self.address), every=4, seconds=240)

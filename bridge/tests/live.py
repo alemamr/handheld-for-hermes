@@ -260,6 +260,8 @@ def gateway():
 
 
 def stop(p):
+    if p.poll() is not None:
+        return
     if os.environ.get("LIVE_STOP"):
         subprocess.run(shlex.split(os.environ["LIVE_STOP"]), capture_output=True)
     elif os.name == "nt":
@@ -267,7 +269,7 @@ def stop(p):
     else:
         p.kill()
     p.wait(60)
-    wait("the gateway to end", lambda: not pair.alive(f"http://127.0.0.1:{PORT}"), 30)
+    wait("the gateway to end", lambda: not sys.modules["handheld_live.pair"].alive(f"http://127.0.0.1:{PORT}"), 30)
 
 
 def load_pair():
@@ -372,10 +374,10 @@ if __name__ == "__main__":
 
     def secure():
         """Certificates are checked with what this system trusts: an answer, even a refusal, proves the connection."""
-        phone("tls", relay={"url": "https://api.github.com", "address": "lab"})
+        phone("tls", relay={"url": "https://www.apple.com", "address": "lab"})
         r = ask_for_test("tls")
         (HOME / "handheld/devices/tls.json").unlink()
-        assert "404" in r.get("error", ""), r
+        assert "HTTP Error 4" in r.get("error", ""), r
 
     def apple():
         """Apple refuses the made-up key, which proves the HTTP/2 connection to it works from here."""

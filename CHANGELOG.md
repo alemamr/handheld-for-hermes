@@ -10,4 +10,4 @@
 - End-to-end encrypted alerts and pairing by QR code
 - Widgets, Live Activity, Siri and Shortcuts, share sheet, iPad layout
 - Every feature open for the first two months
-- Plugin 1.6.0
+- Plugin 1.6.1

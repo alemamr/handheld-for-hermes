@@ -42,7 +42,7 @@ except ImportError:  # Windows
                     raise
                 time.sleep(0.02)
 
-VERSION = "1.6.0"
+VERSION = "1.6.1"
 _LOG = logging.getLogger("hermes_plugins.handheld_push")
 _wake = threading.Event()
 _jwt: tuple[float, str] | None = None

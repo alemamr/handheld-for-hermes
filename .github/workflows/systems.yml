@@ -41,6 +41,11 @@ jobs:
           if [ "$RUNNER_OS" = Windows ]; then echo "127.0.0.1 lab.localhost" >> /c/Windows/System32/drivers/etc/hosts
           else echo "127.0.0.1 lab.localhost" | sudo tee -a /etc/hosts; fi
       - run: python bridge/tests/live_setup.py
+      - name: The same, with Hermes as a service
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then sudo loginctl enable-linger "$USER"; export XDG_RUNTIME_DIR="/run/user/$(id -u)"; fi
+          python bridge/tests/live_setup.py service
   distributions:
     strategy:
       fail-fast: false

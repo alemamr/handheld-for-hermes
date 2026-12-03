@@ -48,7 +48,7 @@ class Computer:
         for a, b in k.items():
             setattr(self, a, b)
 
-    def run(self, cmd, timeout=60, stdin=None):
+    def run(self, cmd, timeout=60, stdin=None, quiet=False):
         self.log.append(" ".join(map(str, cmd[1:])))
         c = cmd[1:]
         if c[:2] == ["config", "get"]:
@@ -63,7 +63,7 @@ class Computer:
         if c[:1] == ["webapp"]:
             return 0, ""
         if c[:2] in (["gateway", "restart"], ["gateway", "start"]):
-            self.gateway_up = True
+            self.gateway_up = getattr(self, "service", True)
             return 0, ""
         if c[:2] == ["status", "--json"]:
             return 0, "warning: x\n" + json.dumps({"BackendState": self.backend, "Self": {"DNSName": HOST + "."}, "CertDomains": self.certs})
@@ -97,7 +97,7 @@ class Computer:
         self.ticks += 1
         for f in self.on_tick:
             f(self, self.ticks)
-        if self.ticks > 60:
+        if self.ticks > 120:
             raise AssertionError("waited forever")
 
 
@@ -241,6 +241,18 @@ class T(unittest.TestCase):
         c = Computer(gateway_up=False, settings={"webapp.public_url": f"https://{HOST}"}, web={f"{HOST}:443": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:9120"}}}})
         self.setup_on(c)
         self.assertIn("gateway start", c.log)
+
+    def test_hermes_in_a_window_is_started_by_the_person(self):
+        c = Computer(settings={"webapp.enabled": "false"})
+        c.service = False
+        c.on_tick = [lambda c, n: setattr(c, "gateway_up", n >= 100)]
+        self.setup_on(c)
+        self.assertIn("Start Hermes again the way you usually do", c.said)
+
+    def test_a_warning_is_not_a_setting(self):
+        code = "import sys; sys.stderr.write('⚠ out of sync'); print(9240)"
+        self.assertEqual(pair.run([sys.executable, "-X", "utf8", "-c", code], quiet=True), (0, "9240\n"))
+        self.assertIn("out of sync", pair.run([sys.executable, "-X", "utf8", "-c", code])[1])
 
     def test_gives_up_kindly(self):
         c = Computer(installed=False)
