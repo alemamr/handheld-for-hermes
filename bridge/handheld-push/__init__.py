@@ -11,7 +11,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import delivery, phone, watch  # both now: a reload may take the modules away while the worker starts
+from . import delivery, phone, watch  # now: a reload may take the modules away while the worker starts
 
 _LOG = logging.getLogger("hermes_plugins.handheld_push")
 # Hermes reloads every plugin when any one of them changes, which can be in the middle of a task. Turns in progress

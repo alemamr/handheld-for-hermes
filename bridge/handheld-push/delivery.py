@@ -7,9 +7,7 @@ import json
 import logging
 import os
 import re
-import shutil
 import ssl
-import subprocess
 import sys
 import threading
 import time
@@ -20,6 +18,11 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
+
+try:
+    from . import h2
+except ImportError:  # on its own, without the rest of the plugin
+    h2 = None
 
 try:
     import fcntl
@@ -237,8 +240,7 @@ def message(d: dict, e: dict) -> tuple[str, str]:
     return DISCREET.get(e.get("kind"), "Hermes finished"), "Open to see the details."
 
 
-@functools.cache
-def trust() -> ssl.SSLContext:
+def context() -> ssl.SSLContext:
     """What the system trusts, plus the list Hermes brings. A fresh Windows or a slim Linux may know few by itself."""
     c = ssl.create_default_context()
     try:
@@ -247,6 +249,9 @@ def trust() -> ssl.SSLContext:
     except (ImportError, OSError):
         pass
     return c
+
+
+trust = functools.cache(context)
 
 
 def _post(url: str, data: bytes, headers: dict) -> int:
@@ -326,21 +331,6 @@ def apns_payload(d: dict, e: dict) -> dict:
     return out
 
 
-@functools.cache
-def _curl() -> str:
-    """Apple takes HTTP/2 only, and the curl that comes with Windows can't. Git's can."""
-    git = shutil.which("git")
-    found = [shutil.which("curl"), "/usr/bin/curl", "/opt/homebrew/opt/curl/bin/curl"]
-    for up in list(Path(git).resolve().parents)[:4] if git else ():
-        found += [str(up / d / "bin" / "curl.exe") for d in ("mingw64", "ucrt64", "clangarm64", "usr")]
-    for c in found:
-        if c and Path(c).exists():
-            r = subprocess.run([c, "--version"], capture_output=True, encoding="utf-8", errors="replace", timeout=15)
-            if "HTTP2" in (r.stdout or ""):
-                return c
-    raise OSError("sending straight to Apple needs a curl with HTTP/2 on this computer")
-
-
 def send_apns(d: dict, e: dict) -> None:
     a, cfg = d["apns"], _read(root() / "apns.json")
     if not isinstance(cfg, dict):
@@ -349,9 +339,6 @@ def send_apns(d: dict, e: dict) -> None:
     if not re.fullmatch(r"[0-9a-f]{32,200}", token) or not re.fullmatch(r"[A-Za-z0-9.-]{3,120}", topic):
         raise ValueError("device token is not valid")
     host = "api.push.apple.com" if a.get("environment") == "production" else "api.sandbox.push.apple.com"
-    body = json.dumps(apns_payload(d, e), ensure_ascii=False)
-    q = lambda s: '"' + s.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n") + '"'
-    # Options go through stdin so the signed token never appears in the process list.
     headers = {
         "authorization": "bearer " + _apns_token(cfg),
         "apns-topic": topic,
@@ -360,18 +347,14 @@ def send_apns(d: dict, e: dict) -> None:
         "apns-collapse-id": e["id"][:64],
         "apns-expiration": str(int(time.time() + 86400)),
     }
-    conf = "\n".join([
-        "http2", "silent", "max-time = 15", f"url = https://{host}/3/device/{token}", "request = POST",
-        *("header = " + q(f"{k}: {v}") for k, v in headers.items()),
-        "data-binary = " + q(body), "write-out = " + q("\n%{http_code}"),
-    ])
-    r = subprocess.run([_curl(), "-K", "-"], input=conf, capture_output=True, encoding="utf-8", timeout=25)
-    text, _, code = r.stdout.rpartition("\n")
-    if code == "200":
+    body = json.dumps(apns_payload(d, e), ensure_ascii=False).encode()
+    code, raw = h2.post(host, f"/3/device/{token}", headers, body, context())
+    text = raw.decode("utf-8", "replace")
+    if code == 200:
         return
-    if code == "410" or "BadDeviceToken" in text or "Unregistered" in text:
+    if code == 410 or "BadDeviceToken" in text or "Unregistered" in text:
         raise Gone(text)
-    raise OSError(f"Apple push answered {code or 'nothing'}: {text[:200]}")
+    raise OSError(f"Apple push answered {code}: {text[:200]}")
 
 
 def seal(d: dict, e: dict) -> str:

@@ -140,34 +140,20 @@ class T(unittest.TestCase):
         self.assertEqual(json.loads((D.root() / f"requests/{rid}.result").read_text())["ok"], True)
         self.assertEqual(len(got), 1)
 
-    def test_apple_needs_http2(self):
-        git = pathlib.Path(tempfile.mkdtemp()).resolve()
-        good, bad = git / "mingw64/bin/curl.exe", git / "system/curl.exe"
-        for x in (good, bad, git / "cmd/git.exe"):
-            x.parent.mkdir(parents=True, exist_ok=True)
-            x.touch()
-        says = lambda c, **k: mock.Mock(stdout="Features: SSL" + (" HTTP2" if c[0] == str(good) else ""))
-        for which, want in (({"curl": str(bad), "git": str(git / "cmd/git.exe")}, str(good)), ({"curl": str(bad)}, None)):
-            D._curl.cache_clear()
-            with mock.patch.object(D.shutil, "which", which.get), mock.patch.object(D.subprocess, "run", says):
-                if want:
-                    self.assertEqual(D._curl(), want)
-                else:
-                    self.assertRaises(OSError, D._curl)
-        D._curl.cache_clear()
-
     def test_apns_request(self):
         (D.root() / "apns.json").write_text(json.dumps({"key_path": "x", "key_id": "K", "team_id": "T"}))
         d = device(apns={"token": "ab" * 32, "environment": "sandbox", "topic": "app.handheldforhermes.ios"})
         e = {"id": "e1", "kind": "approval", "title": 'say "hi"', "body": "a\nb", "session_id": "s", "prompt_id": "p", "generation": 3}
-        with mock.patch.object(D, "_apns_token", return_value="JWT"), mock.patch.object(D.subprocess, "run") as run, \
-                mock.patch.object(D, "_curl", return_value="/c/curl"):
-            run.return_value = mock.Mock(stdout="\n200")
+        http2 = mock.Mock()
+        with mock.patch.object(D, "_apns_token", return_value="JWT"), mock.patch.object(D, "h2", http2):
+            http2.post.return_value = (200, b"")
             D.send(d, e)
-            self.assertEqual(run.call_args[0][0], ["/c/curl", "-K", "-"])
-            self.assertIn("api.sandbox.push.apple.com", run.call_args[1]["input"])
+            host, path, headers, body = http2.post.call_args[0][:4]
+            self.assertEqual((host, path), ("api.sandbox.push.apple.com", "/3/device/" + "ab" * 32))
+            self.assertEqual(headers["authorization"], "bearer JWT")
+            self.assertEqual(json.loads(body)["aps"]["alert"]["title"], 'say "hi"')
             self.assertEqual(got, [], "ntfy is only the fallback")
-            run.return_value = mock.Mock(stdout='{"reason":"Unregistered"}\n410')
+            http2.post.return_value = (410, b'{"reason":"Unregistered"}')
             D.send(d, e)
             self.assertEqual(len(got), 1)
         p = D.apns_payload(d, e)
