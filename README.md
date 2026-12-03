@@ -59,7 +59,7 @@ The app talks only to your Hermes. Alerts are encrypted by your computer and ope
 ```
 tools/privacy-check.sh     nothing can track, log or phone home
 tools/test.sh              logic and plugin tests
-node --test relay/         relay tests
+node --test relay/*.test.mjs         relay tests
 tools/storetest.sh         purchase tests against Apple's simulated store
 tools/uitest.sh            UI flows, random taps and Apple's accessibility audit
 tools/build.sh             the app, with no warnings

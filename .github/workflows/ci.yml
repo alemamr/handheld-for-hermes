@@ -35,10 +35,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: node --test relay/
+      - run: node --test relay/*.test.mjs
   app:
-    # Needs the Xcode version the project was made with; runners may lag behind it.
-    runs-on: macos-latest
+    runs-on: xcode-27
     steps:
       - uses: actions/checkout@v4
       - run: python3 tools/genproj.py && git diff --exit-code Handheld.xcodeproj

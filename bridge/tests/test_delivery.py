@@ -2,6 +2,7 @@ import importlib.util
 import json
 import os
 import pathlib
+import shutil
 import tempfile
 import threading
 import time
@@ -43,6 +44,11 @@ def device(**k):
 
 
 class T(unittest.TestCase):
+    def assertPrivate(self, path):
+        if os.name == "posix":  # Windows has no owner-only mode; the profile folder is private there
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        self.assertTrue(path.exists())
+
     def setUp(self):
         got.clear()
         fail[0] = 0
@@ -142,7 +148,7 @@ class T(unittest.TestCase):
         with mock.patch.object(D, "_apns_token", return_value="JWT"), mock.patch.object(D.subprocess, "run") as run:
             run.return_value = mock.Mock(stdout="\n200")
             D.send(d, e)
-            self.assertEqual(run.call_args[0][0], ["/usr/bin/curl", "-K", "-"])
+            self.assertEqual(run.call_args[0][0], [shutil.which("curl") or "/usr/bin/curl", "-K", "-"])
             self.assertIn("api.sandbox.push.apple.com", run.call_args[1]["input"])
             self.assertEqual(got, [], "ntfy is only the fallback")
             run.return_value = mock.Mock(stdout='{"reason":"Unregistered"}\n410')
@@ -243,7 +249,7 @@ class T(unittest.TestCase):
         self.assertNotIn("old", t)
         self.assertNotIn("torn", t)
         self.assertFalse((D.root() / "watch" / "gone.json").exists())
-        self.assertEqual((D.root() / "inbox.jsonl").stat().st_mode & 0o777, 0o600)
+        self.assertPrivate(D.root() / "inbox.jsonl")
 
     def test_nothing_personal_reaches_the_log(self):
         self.add(relay=self.relay(url="http://127.0.0.1:1/SECRET"), ntfy={"enabled": True, "server": "http://127.0.0.1:1", "topic": "handheld-SECRETSECRET"})
@@ -251,7 +257,7 @@ class T(unittest.TestCase):
             D.record({"kind": "done", "title": "SECRET", "body": "SECRET", "session_id": "SECRET"})
             D.process_spool()
         self.assertNotIn("SECRET", "\n".join(c.output))
-        self.assertEqual((D.root() / "devices" / "phone.json").stat().st_mode & 0o777, 0o600)
+        self.assertPrivate(D.root() / "devices" / "phone.json")
 
 
 unittest.main(verbosity=1)

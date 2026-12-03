@@ -264,7 +264,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
     var isSpeaking: Bool { synth.isSpeaking || fetching != nil || player?.isPlaying == true }
 
     /// With the voice set up in Hermes when the person chose it, otherwise with the iPhone's own.
-    func speak(_ text: String, _ app: AppModel) {
+    @MainActor func speak(_ text: String, _ app: AppModel) {
         stop()
         let plain = text.replacingOccurrences(of: "[#*_`>|]", with: "", options: .regularExpression)
         guard UserDefaults.standard.bool(forKey: Prefs.hermesVoice), let api = app.api else { return say(plain) }

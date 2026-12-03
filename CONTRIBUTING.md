@@ -4,7 +4,7 @@ Bug reports, fixes and ideas are welcome. For anything large, open an issue firs
 
 ## Get it running
 
-You need a Mac with Xcode 26 or later. Open `Handheld.xcodeproj`, choose the **Handheld** scheme and a simulator, and press Run. Tap **Look around with sample data** to use the whole app without a Hermes. Before building for your own iPhone, give it your own id: `tools/set-id.sh com.yourname.handheld`.
+You need a Mac with Xcode 27 or later. Open `Handheld.xcodeproj`, choose the **Handheld** scheme and a simulator, and press Run. Tap **Look around with sample data** to use the whole app without a Hermes. Before building for your own iPhone, give it your own id: `tools/set-id.sh com.yourname.handheld`.
 
 ## Promises a change has to keep
 
@@ -18,7 +18,7 @@ You need a Mac with Xcode 26 or later. Open `Handheld.xcodeproj`, choose the **H
 
 ```
 xcrun swift-format lint --strict -r --configuration .swift-format App HandheldKit Widgets Share Notify Shared
-tools/privacy-check.sh && tools/test.sh && node --test relay/ && tools/build.sh
+tools/privacy-check.sh && tools/test.sh && node --test relay/*.test.mjs && tools/build.sh
 ```
 
 Add a test that fails without your change. The Xcode project is generated: change `tools/genproj.py`, not the project file. Never point `HANDHELD_LAB` at a Hermes you use.
