@@ -4,9 +4,11 @@
 
 **Handheld collects no data.** There is no account, no analytics, no advertising and no tracking, and the app contains no other company's code.
 
-## Your chats, boards and files
+In short: what you do in Handheld stays between your iPhone and your own computer. We can't see it, and neither can Apple.
 
-They travel only between your iPhone and the Hermes you connect. Copies on the iPhone are encrypted by iOS, left out of iCloud backup, and removed when you sign out or choose *Erase everything*.
+## Your conversations and files
+
+What you write, what Hermes answers, and everything it makes for you travel only between your iPhone and the Hermes you connect. The copies on your iPhone are encrypted by iOS, left out of iCloud backup, and removed when you sign out or choose *Erase everything*.
 
 ## Your AI provider
 
