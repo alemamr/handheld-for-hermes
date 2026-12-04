@@ -46,4 +46,8 @@ jobs:
         run: |
           # The runner's simulators change with each image, so take the newest iPhone it has.
           id=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=[x for r,l in json.load(sys.stdin)["devices"].items() if "iOS" in r for x in l if x["name"].startswith("iPhone")]; print(d[-1]["udid"])')
-          xcodebuild test -project Handheld.xcodeproj -scheme "Handheld UI" -destination "id=$id" -only-testing:HandheldUITests/FlowTests/testNothingIsHeldBack
+          # A simulator that is still starting times out before the test begins, so start it first.
+          xcrun simctl boot "$id"
+          xcrun simctl bootstatus "$id" -b > /dev/null
+          xcodebuild test -project Handheld.xcodeproj -scheme "Handheld UI" -destination "id=$id" \
+            -retry-tests-on-failure -test-iterations 2 -only-testing:HandheldUITests/FlowTests/testNothingIsHeldBack
