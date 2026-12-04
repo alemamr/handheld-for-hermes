@@ -42,7 +42,7 @@ except ImportError:  # Windows
                     raise
                 time.sleep(0.02)
 
-VERSION = "1.6.2"
+VERSION = "1.6.3"
 _LOG = logging.getLogger("hermes_plugins.handheld_push")
 _wake = threading.Event()
 _jwt: tuple[float, str] | None = None
@@ -534,7 +534,7 @@ def _run(stop: threading.Event | None = None, watcher_type=None) -> None:
             elif stop.wait(3):
                 lock.close()
                 return
-    beat = due = look = tidied = 0.0
+    beat = due = look = tidied = spooled = 0.0
     watcher = watcher_type(root(), record, _write) if watcher_type else None
     while not (stop and stop.is_set()):
         try:
@@ -549,8 +549,13 @@ def _run(stop: threading.Event | None = None, watcher_type=None) -> None:
                     watcher.check()
                 except Exception as ex:  # a strange board must never stop the sending
                     _LOG.warning("handheld-push: board check failed (%s)", type(ex).__name__)
-            if _wake.is_set() or now >= due:
+            try:  # a chat in a terminal is another program: it leaves its alerts here without waking this one
+                changed = (root() / "spool").stat().st_mtime
+            except OSError:
+                changed = spooled
+            if _wake.is_set() or now >= due or changed != spooled:
                 _wake.clear()
+                spooled = changed
                 due = now + process_spool()
             if now - tidied > 6 * 3600:
                 tidied = now

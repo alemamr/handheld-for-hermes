@@ -169,13 +169,25 @@ import UserNotifications
         }
     }
 
-    private static var sandbox: Bool {
-        #if DEBUG
-            true
+    /// Which of Apple's two push services this install's token belongs to. That follows how the app was signed, not how
+    /// it was built: a copy run from Xcode gets a development token whatever its configuration. App Store and TestFlight
+    /// copies carry no profile and use the real service.
+    private static let sandbox: Bool = {
+        if let u = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"),
+            let d = try? Data(contentsOf: u), let a = d.range(of: Data("<plist".utf8)),
+            let b = d.range(of: Data("</plist>".utf8)),
+            let p = try? PropertyListSerialization.propertyList(from: d[a.lowerBound..<b.upperBound], format: nil),
+            let rights = (p as? [String: Any])?["Entitlements"] as? [String: Any],
+            let service = rights["aps-environment"] as? String
+        {
+            return service == "development"
+        }
+        #if targetEnvironment(simulator)
+            return true
         #else
-            false
+            return false
         #endif
-    }
+    }()
 
     private func registerRelay() async {
         guard let url = AlertRelay.url, let t = deviceToken, app.server != nil,

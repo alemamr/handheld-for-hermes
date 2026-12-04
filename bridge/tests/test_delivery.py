@@ -61,6 +61,21 @@ class T(unittest.TestCase):
     def spool(self):
         return list((D.root() / "spool").glob("*.json"))
 
+    def test_an_alert_left_by_another_program_goes_out_at_once(self):
+        self.add()
+        stop = D.start_worker()
+        try:
+            time.sleep(3)  # it has looked, found nothing, and would next look in half a minute
+            e = {"id": "c" * 32, "kind": "approval", "title": "T", "body": "B"}
+            D._write(D.root() / "spool" / "c.json", {"event": e, "created": time.time(), "tries": 0, "next": 0, "done": []})
+            end = time.time() + 6
+            while not got and time.time() < end:
+                time.sleep(0.1)
+            self.assertEqual(len(got), 1)
+        finally:
+            stop.set()
+            time.sleep(2.5)
+
     def test_logs_then_sends_once(self):
         self.add()
         D.record({"kind": "done", "title": "T", "body": "B", "session_id": "local-1/2"})
