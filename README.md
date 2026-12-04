@@ -12,7 +12,7 @@ An agent that works on your computer for an hour is only useful if you find out 
 
 ## What it fixes
 
-Everything in the right-hand column is in the app for everyone. Handheld is free, with no purchases and no ads.
+Handheld is free, with no purchases and no ads.
 
 | Hermes in a phone's browser | With Handheld |
 |---|---|
