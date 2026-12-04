@@ -45,7 +45,10 @@ test('registers, and the address says nothing', async () => {
     'never the same twice',
   )
   assert.equal(await openAddress({ RELAY_SECRET: 'y'.repeat(40) }, address), null)
-  assert.equal(await openAddress(e, address.slice(0, -2) + 'AA'), null)
+  // One changed bit. Swapping the last letters for fixed ones leaves one address in a few hundred as it was.
+  const changed = Buffer.from(address, 'base64url')
+  changed[changed.length - 1] ^= 1
+  assert.equal(await openAddress(e, changed.toString('base64url')), null)
 })
 test('refuses nonsense', async () => {
   for (const b of [
