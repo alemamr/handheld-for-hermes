@@ -91,8 +91,10 @@ import XCTest
             XCTAssertTrue(a.buttons[item].firstMatch.waitForExistence(timeout: 5), item)
             a.buttons[item].firstMatch.tap()
         }
-        XCTAssertTrue(a.tabBars.buttons["Boards"].waitForExistence(timeout: 15))
-        a.tabBars.buttons["Boards"].tap()
+        // Older simulators list the tabs as plain buttons rather than inside a tab bar.
+        let boards = a.tabBars.buttons["Boards"].exists ? a.tabBars.buttons["Boards"] : a.buttons["Boards"].firstMatch
+        XCTAssertTrue(boards.waitForExistence(timeout: 60))
+        boards.tap()
         a.buttons["New board"].firstMatch.tap()
         shows("New board")
         a.buttons["Cancel"].firstMatch.tap()

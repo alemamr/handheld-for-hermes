@@ -50,4 +50,12 @@ jobs:
           xcrun simctl boot "$id"
           xcrun simctl bootstatus "$id" -b > /dev/null
           xcodebuild test -project Handheld.xcodeproj -scheme "Handheld UI" -destination "id=$id" \
-            -retry-tests-on-failure -test-iterations 2 -only-testing:HandheldUITests/FlowTests/testNothingIsHeldBack
+            -retry-tests-on-failure -test-iterations 2 -resultBundlePath build/ui.xcresult \
+            -only-testing:HandheldUITests/FlowTests/testNothingIsHeldBack
+      - name: Screens from a failed app check
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ui-test-result
+          path: build/ui.xcresult
+          retention-days: 7
