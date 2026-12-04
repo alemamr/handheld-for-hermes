@@ -87,7 +87,8 @@ import XCTest
         let a = launch(demo: true)
         func shows(_ title: String) { XCTAssertTrue(a.navigationBars[title].waitForExistence(timeout: 5), title) }
         func choose(_ item: String) {
-            a.navigationBars.buttons["More"].firstMatch.tap()
+            // The iOS 27.1 simulator reports buttons in the top bar as plain elements, so match any kind.
+            a.navigationBars.descendants(matching: .any)["More"].firstMatch.tap()
             XCTAssertTrue(a.buttons[item].firstMatch.waitForExistence(timeout: 5), item)
             a.buttons[item].firstMatch.tap()
         }
