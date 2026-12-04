@@ -33,7 +33,7 @@ Handheld doesn't care what your computer is. [These tests](.github/workflows/sys
 | **Linux** | Ubuntu (Intel/AMD and ARM), Debian, Fedora, Arch |
 | **Docker** | The official image, Intel/AMD and ARM |
 
-[![Systems](https://github.com/alemamr/handheld/actions/workflows/systems.yml/badge.svg?branch=main)](https://github.com/alemamr/handheld/actions/workflows/systems.yml) WSL, servers without a screen and NAS boxes: see [setting up](docs/SETUP.md#other-places).
+[![Systems](https://github.com/alemamr/handheld-for-hermes/actions/workflows/systems.yml/badge.svg?branch=main)](https://github.com/alemamr/handheld-for-hermes/actions/workflows/systems.yml) WSL, servers without a screen and NAS boxes: see [setting up](docs/SETUP.md#other-places).
 
 ## How it fits together
 

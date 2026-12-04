@@ -31,7 +31,7 @@ A free Apple Account has limits Apple sets: the app stops opening after 7 days u
 
 On the computer that runs Hermes, on any system:
 
-    hermes plugins install alemamr/handheld/bridge/handheld-push --enable
+    hermes plugins install alemamr/handheld-for-hermes/bridge/handheld-push --enable
     hermes handheld
 
 From a copy of this project on a Mac or Linux, `bridge/install.sh` does the first step.
