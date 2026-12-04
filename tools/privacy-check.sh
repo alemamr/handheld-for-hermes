@@ -12,12 +12,13 @@ none "No logging in the app" "grep -rnE '(^|[^A-Za-z.])(print|debugPrint|dump|NS
 none "No logging in the relay" "grep -nE 'console\\.(log|error|warn|info|debug)' relay/core.mjs relay/worker.mjs"
 grep -qE '^enabled = false' relay/wrangler.toml && echo "✓ Relay request logging is off" || fail "Relay request logging is off"
 none "The plugin never logs text or tracebacks" "grep -nE 'exc_info|_LOG\\.[a-z]+\\([^)]*(body|title|answer|command|user_message)' bridge/handheld-push/*.py"
+none "Nothing to buy: no store code" "grep -rnE 'StoreKit|AppTransaction|SKPayment' $APP --include=*.swift"
 none "No web views or remote images" "grep -rnE 'WKWebView|SFSafariViewController|AsyncImage' $APP --include=*.swift"
 none "No shared network session, cookies or caches" "grep -rnE 'URLSession\\.shared|URLSessionConfiguration\\.default|HTTPCookieStorage' $APP --include=*.swift"
 for f in $(grep -rlE 'URLSession\(configuration' $APP --include=*.swift); do grep -q 'ConnectionLedger' "$f" || fail "Every connection is listed in the app" "$f"; done
 # The project's own website, only where its links are written.
 SITE=$(sed -n 's#.*"site": "\(https://[a-zA-Z0-9.-]*\).*#\1#p' Config/public.json)
-none "Only expected addresses" "grep -roE 'https?://[a-zA-Z0-9.-]+\\.[a-z]+' $APP --include=*.swift | grep -vxF 'App/Support/Links.swift:${SITE:-none}' | sed -E 's#^[^:]*:##' | sort -u | grep -vE '^https://(hermes-agent\\.nousresearch\\.com|apps\\.apple\\.com|www\\.apple\\.com|ntfy\\.sh|github\\.com|([a-z]+\\.)?example\\.com|your-mac\\.tailnet\\.ts\\.net)\$|^http://127\\.0\\.0\\.1'"
+none "Only expected addresses" "grep -roE 'https?://[a-zA-Z0-9.-]+\\.[a-z]+' $APP --include=*.swift | grep -vxF 'App/Support/Links.swift:${SITE:-none}' | sed -E 's#^[^:]*:##' | sort -u | grep -vE '^https://(hermes-agent\\.nousresearch\\.com|apps\\.apple\\.com|ntfy\\.sh|github\\.com|([a-z]+\\.)?example\\.com|your-mac\\.tailnet\\.ts\\.net)\$|^http://127\\.0\\.0\\.1'"
 none "Dictation stays on the device" "grep -rn 'requiresOnDeviceRecognition' App --include=*.swift | grep -v '= true'"
 python3 - <<'P' && echo "✓ Privacy manifest: nothing collected, no tracking" || { echo "✗ Privacy manifest"; bad=1; }
 import plistlib,sys

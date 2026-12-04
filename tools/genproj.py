@@ -72,7 +72,7 @@ CONFIGURATIONS = {
         "GCC_OPTIMIZATION_LEVEL": "0",
     },
     "Sideload": {**OPTIMIZED, "SWIFT_ACTIVE_COMPILATION_CONDITIONS": "SIDELOAD"},
-    "TestFlight": {**OPTIMIZED, "SWIFT_ACTIVE_COMPILATION_CONDITIONS": "BETA", "VALIDATE_PRODUCT": "YES"},
+    "TestFlight": {**OPTIMIZED, "VALIDATE_PRODUCT": "YES"},
     "Release": {**OPTIMIZED, "VALIDATE_PRODUCT": "YES"},
 }
 PORTRAIT = "UIInterfaceOrientationPortrait"
@@ -124,13 +124,6 @@ def extension(name, **more):
 
 
 NONISOLATED = {"SWIFT_DEFAULT_ACTOR_ISOLATION": "nonisolated"}
-UNIT_TESTS = {
-    "PRODUCT_BUNDLE_IDENTIFIER": APP_ID + ".tests",
-    "PRODUCT_NAME": "HandheldTests",
-    "TEST_HOST": "$(BUILT_PRODUCTS_DIR)/Handheld.app/Handheld",
-    "BUNDLE_LOADER": "$(TEST_HOST)",
-    **NONISOLATED,
-}
 UI_TESTS = {
     "PRODUCT_BUNDLE_IDENTIFIER": APP_ID + ".uitests",
     "PRODUCT_NAME": "HandheldUITests",
@@ -166,17 +159,15 @@ TARGETS = [
      ["Share", "Shared"], extension("Share"), True),
     ("n", "HandheldNotify", "app-extension", "HandheldNotify.appex", "wrapper.app-extension",
      ["Notify", "Shared"], extension("Notify", **NONISOLATED), True),
-    ("t", "HandheldTests", "bundle.unit-test", "HandheldTests.xctest", "wrapper.cfbundle",
-     ["AppTests"], UNIT_TESTS, False),
     ("u", "HandheldUITests", "bundle.ui-testing", "HandheldUITests.xctest", "wrapper.cfbundle",
      ["UITests"], UI_TESTS, False),
 ]
-DEPENDENCIES = {"a": ["w", "s", "n"], "t": ["a"], "u": ["a"]}
+DEPENDENCIES = {"a": ["w", "s", "n"], "u": ["a"]}
 NAMES = {key: name for key, name, *_ in TARGETS}
-FOLDERS = ["App", "Widgets", "Share", "Notify", "Shared", "AppTests", "UITests"]
+FOLDERS = ["App", "Widgets", "Share", "Notify", "Shared", "UITests"]
 CONFIG_FILES = [
     "App-Info.plist", "Widgets-Info.plist", "Share-Info.plist", "Notify-Info.plist", "Store.entitlements",
-    "Sideload.entitlements", "Widgets.entitlements", "Handheld.storekit", "Signing.xcconfig",
+    "Sideload.entitlements", "Widgets.entitlements", "Signing.xcconfig",
 ]
 
 
@@ -191,7 +182,6 @@ def write_project():
     add("gConfig", "PBXGroup", children=config, path="Config", sourceTree="<group>")
     add("kitref", "PBXFileReference", lastKnownFileType="wrapper", path="HandheldKit", sourceTree="<group>")
     add("pkg", "XCLocalSwiftPackageReference", relativePath="HandheldKit")
-    add("storekit", "PBXBuildFile", fileRef=uid("fHandheld.storekit"))
 
     embedded = []
     for key, name, kind, product, file_type, folders, settings, uses_kit in TARGETS:
@@ -212,8 +202,8 @@ def write_project():
                 runOnlyForDeploymentPostprocessing=0),
             add(key + "fw", "PBXFrameworksBuildPhase", buildActionMask=ALL, files=frameworks,
                 runOnlyForDeploymentPostprocessing=0),
-            add(key + "res", "PBXResourcesBuildPhase", buildActionMask=ALL,
-                files=[uid("storekit")] if key == "t" else [], runOnlyForDeploymentPostprocessing=0),
+            add(key + "res", "PBXResourcesBuildPhase", buildActionMask=ALL, files=[],
+                runOnlyForDeploymentPostprocessing=0),
         ]
         if key == "a":
             phases.append(uid("embed"))
@@ -261,13 +251,17 @@ def reference(key, product, name):
         f'BuildableName="{product}" BlueprintName="{name}" ReferencedContainer="container:Handheld.xcodeproj"/>')
 
 
-def write_scheme(name, run, archive, storekit=False, tests="t"):
+def write_scheme(name, run, archive, tests=None):
     app = reference("a", "Handheld.app", "Handheld")
-    store = '<StoreKitConfigurationFileReference identifier="../../Config/Handheld.storekit"/>' if storekit else ""
     debugger = (
         'selectedDebuggerIdentifier="Xcode.DebuggerFoundation.Debugger.LLDB" '
         'selectedLauncherIdentifier="Xcode.DebuggerFoundation.Launcher.LLDB"')
-    tested = reference(tests, NAMES[tests] + ".xctest", NAMES[tests])
+    tested = f"""
+      <Testables>
+         <TestableReference skipped="NO">
+            {reference(tests, NAMES[tests] + ".xctest", NAMES[tests])}
+         </TestableReference>
+      </Testables>""" if tests else ""
     text = f"""<?xml version="1.0" encoding="UTF-8"?>
 <Scheme LastUpgradeVersion="2720" version="1.7">
    <BuildAction parallelizeBuildables="YES" buildImplicitDependencies="YES">
@@ -277,18 +271,12 @@ def write_scheme(name, run, archive, storekit=False, tests="t"):
          </BuildActionEntry>
       </BuildActionEntries>
    </BuildAction>
-   <TestAction buildConfiguration="Debug" {debugger} shouldUseLaunchSchemeArgsEnv="YES">
-      <Testables>
-         <TestableReference skipped="NO">
-            {tested}
-         </TestableReference>
-      </Testables>
+   <TestAction buildConfiguration="Debug" {debugger} shouldUseLaunchSchemeArgsEnv="YES">{tested}
    </TestAction>
    <LaunchAction buildConfiguration="{run}" {debugger} launchStyle="0">
       <BuildableProductRunnable runnableDebuggingMode="0">
          {app}
       </BuildableProductRunnable>
-      {store}
    </LaunchAction>
    <ProfileAction buildConfiguration="{archive}">
       <BuildableProductRunnable runnableDebuggingMode="0">
@@ -304,7 +292,7 @@ def write_scheme(name, run, archive, storekit=False, tests="t"):
 
 if __name__ == "__main__":
     write_project()
-    write_scheme("Handheld", "Debug", "Release", storekit=True)
+    write_scheme("Handheld", "Debug", "Release")
     write_scheme("Handheld Sideload", "Sideload", "Sideload")
     write_scheme("Handheld UI", "Debug", "Release", tests="u")
     write_scheme("Handheld TestFlight", "TestFlight", "TestFlight")

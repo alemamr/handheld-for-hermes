@@ -19,7 +19,6 @@ import SwiftUI
                 .environment(app.boards)
                 .environment(app.automations)
                 .environment(app.inbox)
-                .environment(app.shop)
                 .environment(app.push)
                 .environment(app.outbox)
                 .environment(app.pro)
@@ -101,7 +100,6 @@ struct MainView: View {
         .overlay(alignment: .top) { BannerOverlay() }
         .overlay(alignment: .bottom) { ToastOverlay() }
         .sheet(isPresented: $app.needsSignIn) { NavigationStack { SignInForm(existing: app.server) } }
-        .sheet(isPresented: $router.showingPaywall, onDismiss: { router.paywallReason = nil }) { PaywallView() }
         .sheet(isPresented: $app.finishing) { FinishSetup() }
         .sheet(isPresented: $router.fixing) { DoctorView() }
         .sheet(isPresented: $router.playbooks) { PlaybooksSheet() }

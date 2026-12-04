@@ -4,46 +4,13 @@ import SwiftUI
 
 struct LooseEndsSection: View {
     @Environment(ProModel.self) private var pro
-    @Environment(Shop.self) private var shop
-    @Environment(Router.self) private var router
     var body: some View {
         let all = pro.loose
         if !all.isEmpty {
             Section("Loose ends") {
-                // Free: the most pressing one works in full, so it's clear what the rest would do.
-                ForEach(all.prefix(shop.isPro ? 3 : 1)) { LooseEndRow(end: $0) }
-                if shop.isPro {
-                    if all.count > 3 { NavigationLink(value: "loose") { Text("All \(all.count) loose ends") } }
-                } else if all.count > 1 {
-                    Button {
-                        router.paywall("See all \(all.count) loose ends before they slip")
-                    } label: {
-                        ProLabel("\(all.count - 1) more")
-                    }
-                }
+                ForEach(all.prefix(3)) { LooseEndRow(end: $0) }
+                if all.count > 3 { NavigationLink(value: "loose") { Text("All \(all.count) loose ends") } }
             }
-        }
-    }
-}
-
-/// Names the feature and shows that it's part of Pro, without hiding what it is.
-struct ProLabel: View {
-    let text: String, icon: String?
-    init(_ text: String, icon: String? = nil) {
-        self.text = text
-        self.icon = icon
-    }
-
-    var body: some View {
-        HStack {
-            if let icon { Label(text, systemImage: icon) } else { Text(text) }
-            Spacer(minLength: 8)
-            Text("Pro")
-                .font(.caption.weight(.semibold))
-                .padding(.horizontal, 8)
-                .padding(.vertical, 3)
-                .background(.tint.opacity(0.16), in: .capsule)
-                .foregroundStyle(.tint)
         }
     }
 }
@@ -151,8 +118,6 @@ struct LooseEndsList: View {
 struct BriefView: View {
     @Environment(AppModel.self) private var app
     @Environment(ProModel.self) private var pro
-    @Environment(Shop.self) private var shop
-    @Environment(Router.self) private var router
     @State private var speaking = false
     var body: some View {
         let b = pro.brief
@@ -172,15 +137,6 @@ struct BriefView: View {
                     Label(s.title, systemImage: s.icon)
                 }
             }
-            if !shop.isPro {
-                Section {
-                    Button {
-                        router.paywall("Hear your brief and get it every morning")
-                    } label: {
-                        ProLabel("Listen, and get it every morning", icon: "speaker.wave.2.fill")
-                    }
-                }
-            }
         }
         .overlay {
             if b.isEmpty {
@@ -190,7 +146,7 @@ struct BriefView: View {
         }
         .navigationTitle("Your brief").navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if shop.isPro && !b.isEmpty {
+            if !b.isEmpty {
                 Button(speaking ? "Stop" : "Listen", systemImage: speaking ? "stop.fill" : "speaker.wave.2.fill") {
                     if speaking { Speaker.shared.stop() } else { Speaker.shared.speak(b.spoken, app) }
                     speaking.toggle()
@@ -210,53 +166,36 @@ struct BriefView: View {
 struct BriefSettings: View {
     @Environment(ProModel.self) private var pro
     @Environment(PushModel.self) private var push
-    @Environment(Shop.self) private var shop
-    @Environment(Router.self) private var router
     @AppStorage(Prefs.briefOn) private var on = false
     @AppStorage(Prefs.briefTime) private var minutes = 480
     @AppStorage(Prefs.reminders) private var reminders = true
     var body: some View {
         Form {
-            if shop.isPro {
-                Section {
-                    Toggle("Morning brief", isOn: $on)
-                    if on {
-                        DatePicker(
-                            "Time",
-                            selection: Binding(
-                                get: {
-                                    Calendar.current.date(
-                                        bySettingHour: minutes / 60, minute: minutes % 60, second: 0, of: .now) ?? .now
-                                },
-                                set: {
-                                    let c = Calendar.current.dateComponents([.hour, .minute], from: $0)
-                                    minutes = (c.hour ?? 8) * 60 + (c.minute ?? 0)
-                                }), displayedComponents: .hourAndMinute)
-                    }
-                } footer: {
-                    Text("It’s put together on your iPhone from the last time Handheld checked your computer.")
+            Section {
+                Toggle("Morning brief", isOn: $on)
+                if on {
+                    DatePicker(
+                        "Time",
+                        selection: Binding(
+                            get: {
+                                Calendar.current.date(
+                                    bySettingHour: minutes / 60, minute: minutes % 60, second: 0, of: .now) ?? .now
+                            },
+                            set: {
+                                let c = Calendar.current.dateComponents([.hour, .minute], from: $0)
+                                minutes = (c.hour ?? 8) * 60 + (c.minute ?? 0)
+                            }), displayedComponents: .hourAndMinute)
                 }
-                Section {
-                    Toggle("Remind me about dates on boards", isOn: $reminders)
-                } footer: {
-                    Text("An hour before anything with a time, or 9 in the morning for whole days.")
-                }
-                if push.permission != .allowed {
-                    Section { Button("Turn on notifications") { Task { await push.ask() } } }
-                }
-            } else {
-                Section {
-                    Button {
-                        router.paywall("Get your brief every morning")
-                    } label: {
-                        ProLabel("Morning brief", icon: "sun.horizon.fill")
-                    }
-                    Button {
-                        router.paywall("Never miss a date on a board")
-                    } label: {
-                        ProLabel("Date reminders", icon: "calendar.badge.clock")
-                    }
-                }
+            } footer: {
+                Text("It’s put together on your iPhone from the last time Handheld checked your computer.")
+            }
+            Section {
+                Toggle("Remind me about dates on boards", isOn: $reminders)
+            } footer: {
+                Text("An hour before anything with a time, or 9 in the morning for whole days.")
+            }
+            if push.permission != .allowed {
+                Section { Button("Turn on notifications") { Task { await push.ask() } } }
             }
         }
         .navigationTitle("Brief and reminders").navigationBarTitleDisplayMode(.inline)

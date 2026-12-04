@@ -6,12 +6,10 @@ struct HistoryView: View {
     let boardID: String
     @Environment(ProModel.self) private var pro
     @Environment(BoardsModel.self) private var boards
-    @Environment(Shop.self) private var shop
-    @Environment(Router.self) private var router
     @State private var metric = ""
     @State private var days = 30
 
-    private var since: Date { .now.addingTimeInterval(-Double(shop.isPro ? days : 7) * 86400) }
+    private var since: Date { .now.addingTimeInterval(-Double(days) * 86400) }
     var body: some View {
         let h = pro.history(boardID)
         let facts = boards.board(boardID).map(BoardFacts.init)
@@ -21,16 +19,14 @@ struct HistoryView: View {
             if let facts, !keys.isEmpty {
                 Section {
                     Picker("Show", selection: $metric) { ForEach(keys, id: \.self) { Text(facts.label($0)).tag($0) } }
-                    if shop.isPro {
-                        Picker("Period", selection: $days) {
-                            Text("7 days")
-                                .tag(7)
-                            Text("30 days")
-                                .tag(30)
-                            Text("All")
-                                .tag(36_500)
-                        }.pickerStyle(.segmented)
-                    }
+                    Picker("Period", selection: $days) {
+                        Text("7 days")
+                            .tag(7)
+                        Text("30 days")
+                            .tag(30)
+                        Text("All")
+                            .tag(36_500)
+                    }.pickerStyle(.segmented)
                     if points.count > 1 {
                         Chart(points) { p in
                             LineMark(x: .value("When", p.at), y: .value("Value", p.value))
@@ -63,19 +59,9 @@ struct HistoryView: View {
                     Text(d.at.formatted(date: .abbreviated, time: .shortened))
                 }
             }
-            if !shop.isPro {
-                Section {
-                    Button {
-                        router.paywall("See everything that changed since the start")
-                    } label: {
-                        ProLabel("See all of it", icon: "clock.arrow.circlepath")
-                    }
-                }
-            } else {
-                Section {
-                } footer: {
-                    Text("Kept on this iPhone, from each update Handheld sees.")
-                }
+            Section {
+            } footer: {
+                Text("Kept on this iPhone, from each update Handheld sees.")
             }
         }
         .navigationTitle("History").navigationBarTitleDisplayMode(.inline)

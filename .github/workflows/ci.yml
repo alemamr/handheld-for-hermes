@@ -12,7 +12,7 @@ jobs:
       - name: Logic
         run: swift test --package-path HandheldKit
       - name: Style
-        run: xcrun swift-format lint --strict -r --configuration .swift-format App AppTests Notify Share Shared HandheldKit UITests Widgets
+        run: xcrun swift-format lint --strict -r --configuration .swift-format App Notify Share Shared HandheldKit UITests Widgets
   plugin:
     strategy:
       fail-fast: false

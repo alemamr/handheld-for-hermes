@@ -71,14 +71,8 @@ struct RunPlaybookIntent: AppIntent {
     @MainActor func perform() async throws -> some IntentResult & ProvidesDialog {
         let app = AppModel.shared
         await app.launch()
-        guard app.phase == .ready, let n = app.pro.playbooks.firstIndex(where: { $0.id == playbook.id }) else {
+        guard app.phase == .ready, let p = app.pro.playbooks.first(where: { $0.id == playbook.id }) else {
             return .result(dialog: "That playbook isn’t here any more.")
-        }
-        let p = app.pro.playbooks[n]
-        // A cold start may not have heard from Apple about the purchase yet.
-        if !app.shop.known { await app.shop.refresh() }
-        guard app.shop.isPro || n < Shop.freePlaybooks else {
-            return .result(dialog: "This playbook needs Handheld Pro.")
         }
         var values: [String: String] = [:]
         if !p.blanks.isEmpty {
@@ -103,8 +97,6 @@ struct BriefIntent: AppIntent {
     @MainActor func perform() async throws -> some IntentResult & ProvidesDialog {
         let app = AppModel.shared
         await app.launch()
-        if !app.shop.known { await app.shop.refresh() }
-        guard app.shop.isPro else { return .result(dialog: "Spoken briefs are part of Handheld Pro.") }
         if await QuickAction.online(6) { await app.refreshAll() }
         let b = app.pro.brief
         return .result(dialog: IntentDialog(full: "\(b.spoken)", supporting: "\(b.headline)"))

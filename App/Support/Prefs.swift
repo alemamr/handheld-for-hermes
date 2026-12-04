@@ -6,6 +6,5 @@ enum Prefs {
         enterSends = "returnSends"
     static let reminders = "boardReminders", briefOn = "briefOn", briefTime = "briefTime", progress = "showProgress"
     static let hideInSwitcher = "hideInSwitcher", ntfyContents = "ntfyContents", agreed = "agreed",
-        sendMode = "sendMode", dictation = "hermesDictation", firstOpened = "firstOpened", sawFreeEnd = "sawFreeEnd",
-        hermesVoice = "hermesVoice"
+        sendMode = "sendMode", dictation = "hermesDictation", hermesVoice = "hermesVoice"
 }

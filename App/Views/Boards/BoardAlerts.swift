@@ -6,8 +6,6 @@ struct AlertsView: View {
     var boardID: String?
     @Environment(ProModel.self) private var pro
     @Environment(BoardsModel.self) private var boards
-    @Environment(Shop.self) private var shop
-    @Environment(Router.self) private var router
     @Environment(PushModel.self) private var push
     @State private var editing: WatchRule?
 
@@ -20,7 +18,7 @@ struct AlertsView: View {
                         editing = r
                     } label: {
                         LabeledContent {
-                            Text(state(r)).foregroundStyle(.secondary)
+                            Text(r.enabled ? "" : "Off").foregroundStyle(.secondary)
                         } label: {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(RuleText.describe(r, boards.board(r.board))).multilineTextAlignment(.leading)
@@ -37,11 +35,7 @@ struct AlertsView: View {
                 }
                 if let b = boardID.flatMap(boards.board) {
                     Button("Add an alert", systemImage: "plus") {
-                        if shop.isPro || pro.rules.count < Shop.freeRules {
-                            editing = WatchRule(board: b.id, boardTitle: b.title, kind: .newItem)
-                        } else {
-                            router.paywall("Set as many alerts as you like")
-                        }
+                        editing = WatchRule(board: b.id, boardTitle: b.title, kind: .newItem)
                     }
                 }
             } footer: {
@@ -67,10 +61,6 @@ struct AlertsView: View {
         }
         .navigationTitle("Alerts").navigationBarTitleDisplayMode(.inline)
         .sheet(item: $editing) { RuleEditor(rule: $0) }
-    }
-
-    private func state(_ r: WatchRule) -> String {
-        !r.enabled ? "Off" : pro.activeRules.contains { $0.id == r.id } ? "" : "Needs Pro"
     }
 }
 

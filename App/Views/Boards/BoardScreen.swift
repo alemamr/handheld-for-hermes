@@ -11,8 +11,6 @@ struct BoardScreen: View {
     @State private var question = ""
     @State private var tool: Tool?
     @State private var exporting = false
-    @Environment(Shop.self) private var shop
-    @Environment(Router.self) private var router
     @Environment(ProModel.self) private var pro
     private enum Tool: String, Identifiable {
         case alerts, history, goals
@@ -44,7 +42,7 @@ struct BoardScreen: View {
                     ForEach(b.widgets) { w in
                         WidgetCard(widget: w, boardID: id, accent: Color(board: b.accent), changes: boards.changes[id])
                     }
-                    ForEach(pro.goals(for: id).prefix(shop.isPro ? 3 : 1)) { g in
+                    ForEach(pro.goals(for: id).prefix(3)) { g in
                         GoalRow(goal: g)
                             .padding(16)
                             .background(Color(.secondarySystemGroupedBackground), in: .rect(cornerRadius: 20))
@@ -75,13 +73,7 @@ struct BoardScreen: View {
                 }
                 ToolbarItem(placement: .secondaryAction) { Button("Goals", systemImage: "target") { tool = .goals } }
                 ToolbarItem(placement: .secondaryAction) {
-                    Button("Export", systemImage: "square.and.arrow.up") {
-                        if shop.isPro {
-                            exporting = true
-                        } else {
-                            router.paywall("Export boards to PDF and spreadsheets")
-                        }
-                    }
+                    Button("Export", systemImage: "square.and.arrow.up") { exporting = true }
                 }
                 ToolbarItem(placement: .secondaryAction) {
                     Button("Update now", systemImage: "arrow.clockwise") { Task { await boards.refreshNow(b) } }

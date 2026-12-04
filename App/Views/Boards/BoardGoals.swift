@@ -6,8 +6,6 @@ struct GoalsView: View {
     var boardID: String?
     @Environment(ProModel.self) private var pro
     @Environment(BoardsModel.self) private var boards
-    @Environment(Shop.self) private var shop
-    @Environment(Router.self) private var router
     @State private var editing: Goal?
     private var goals: [Goal] { boardID.map(pro.goals(for:)) ?? pro.goals }
     var body: some View {
@@ -23,13 +21,9 @@ struct GoalsView: View {
                 }
                 if let b = boardID.flatMap(boards.board), !BoardFacts(b).metricKeys.isEmpty {
                     Button("Set a goal", systemImage: "plus") {
-                        if shop.isPro || pro.goals.count < Shop.freeGoals {
-                            editing = Goal(
-                                title: "", board: b.id, metric: BoardFacts(b).metricKeys.first ?? "", target: 5,
-                                period: .week)
-                        } else {
-                            router.paywall("Set as many goals as you like")
-                        }
+                        editing = Goal(
+                            title: "", board: b.id, metric: BoardFacts(b).metricKeys.first ?? "", target: 5,
+                            period: .week)
                     }
                 }
             } footer: {

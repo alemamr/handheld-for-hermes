@@ -9,7 +9,6 @@ struct TodayView: View {
         @Bindable var router = router
         NavigationStack(path: $router.todayPath) {
             List {
-                FreeSection()
                 SummarySection()
                 WaitingSection()
                 RunningSection()
@@ -87,7 +86,7 @@ private struct SummarySection: View {
 private struct GoalsSection: View {
     @Environment(ProModel.self) private var pro
     var body: some View {
-        let g = pro.usableGoals
+        let g = pro.goals
         if !g.isEmpty {
             Section("Goals") {
                 ForEach(g.prefix(3)) { GoalRow(goal: $0) }
@@ -333,50 +332,6 @@ private struct UpcomingSection: View {
                     .tint(.primary)
                 }
             }
-        }
-    }
-}
-
-/// Says in good time that the free months are ending, and once that they have. Never in between.
-private struct FreeSection: View {
-    @Environment(Shop.self) private var shop
-    @Environment(Router.self) private var router
-    @AppStorage(Prefs.sawFreeEnd) private var sawEnd = ""
-
-    private var left: Int? { shop.isFree && !shop.hasBought ? shop.free?.daysLeft() : nil }
-    private var ended: Bool {
-        guard let f = shop.free else { return false }
-        return shop.known && !shop.isPro && Date.now.timeIntervalSince(f.end) < 60 * 86400
-    }
-
-    var body: some View {
-        if let left, left <= 7, sawEnd != "soon" {
-            card(
-                left == 1 ? "Pro is free until tomorrow" : "Pro is free for \(left) more days",
-                "Then chat, approvals and alerts stay free, and nothing you made is deleted.", "gift.fill", "soon")
-        } else if ended, sawEnd != "ended" {
-            card(
-                "Your free months of Pro are over",
-                "You weren’t charged. Everything you made is still here; two boards and the rest of the free app keep working.",
-                "heart.fill", "ended")
-        }
-    }
-
-    private func card(_ title: String, _ text: String, _ symbol: String, _ state: String) -> some View {
-        Section {
-            Label {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(.headline)
-                    Text(text).font(.subheadline).foregroundStyle(.secondary)
-                }
-            } icon: {
-                Image(systemName: symbol).foregroundStyle(.tint)
-            }
-            Button("See the choices") {
-                sawEnd = state
-                router.showingPaywall = true
-            }
-            Button("OK") { sawEnd = state }
         }
     }
 }

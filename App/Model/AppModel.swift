@@ -13,8 +13,6 @@ enum AppTab: String, Hashable { case today, chats, boards, automations, settings
     var chatPath: [String] = []
     var todayPath: [String] = []
     var boardPath: [String] = []
-    var showingPaywall = false
-    var paywallReason: String?
     var playbooks = false
     var fixing = false
     var managing = false
@@ -24,10 +22,6 @@ enum AppTab: String, Hashable { case today, chats, boards, automations, settings
         var id: String { rawValue }
     }
     var chatPanel: ChatPanel?
-    func paywall(_ why: String) {
-        paywallReason = why
-        showingPaywall = true
-    }
 }
 
 struct Banner: Identifiable, Hashable {
@@ -57,7 +51,6 @@ struct Banner: Identifiable, Hashable {
     let boards = BoardsModel()
     let automations = AutomationsModel()
     let inbox = InboxModel()
-    let shop = Shop()
     let push = PushModel()
     let pro = ProModel()
     let commands = CommandsModel()
@@ -86,7 +79,6 @@ struct Banner: Identifiable, Hashable {
         push.app = self
         pro.app = self
         commands.app = self
-        shop.changed = { [weak self] in self?.pro.entitlementChanged() }
     }
 
     // MARK: Lifecycle
@@ -103,13 +95,7 @@ struct Banner: Identifiable, Hashable {
 
     private func start() async {
         #if DEBUG
-            let env = ProcessInfo.processInfo.environment
-            // Tests never depend on what ran before them.
-            if env["XCTestConfigurationFilePath"] != nil {
-                phase = .welcome
-                return
-            }
-            if env["HANDHELD_CLEAN"] != nil {
+            if ProcessInfo.processInfo.environment["HANDHELD_CLEAN"] != nil {
                 Secrets.wipe()
                 await DiskCache.shared.wipe()
             }
@@ -122,7 +108,6 @@ struct Banner: Identifiable, Hashable {
             Secrets.wipe()
             UserDefaults.standard.set(true, forKey: "installed")
         }
-        shop.start()
         await outbox.restore()
         outbox.sweep()
         await inbox.restore()
@@ -328,7 +313,6 @@ struct Banner: Identifiable, Hashable {
 
     func becameActive() {
         isActive = true
-        shop.checkFree()
         Task {
             await launch()
             if let a = PendingAction.take() { perform(a) }

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds Handheld for TestFlight (Apple push on, Pro unlocked, for your own testers) and uploads it.
+# Builds Handheld for TestFlight (Apple push on, for your own testers) and uploads it.
 #   tools/testflight.sh            build and upload
 #   tools/testflight.sh --check    build only, unsigned, to see that everything is in order
 # Needs the Apple Account added in Xcode's settings, an app made in App Store Connect, and your team set once: tools/set-id.sh TEAMID

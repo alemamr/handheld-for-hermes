@@ -1,10 +1,8 @@
 import HandheldKit
-import StoreKit
 import SwiftUI
 
 struct SettingsView: View {
     @Environment(AppModel.self) private var app
-    @Environment(Shop.self) private var shop
     @Environment(Router.self) private var router
     @Environment(PushModel.self) private var push
     @AppStorage(Prefs.accent) private var accent = AccentTheme.bronze.rawValue
@@ -118,22 +116,6 @@ struct SettingsView: View {
                     Text("Locks after 30 seconds away.")
                 }
 
-                Section("Handheld Pro") {
-                    if shop.isFree && !shop.hasBought, let f = shop.free {
-                        Label(
-                            "Free until \(f.end.formatted(date: .abbreviated, time: .omitted))",
-                            systemImage: "gift.fill"
-                        )
-                        .foregroundStyle(.tint)
-                        Button("What’s included, and what happens then") { router.showingPaywall = true }
-                    } else if shop.isPro {
-                        Label(shop.isLifetime ? "Yours forever" : "Active", systemImage: "checkmark.seal.fill")
-                            .foregroundStyle(.tint)
-                    } else {
-                        Button("See what’s included") { router.showingPaywall = true }
-                    }
-                    if !shop.owned.isEmpty && !shop.isLifetime { ManageSubscription() }
-                }
                 Section("Help") {
                     Button {
                         reporting = true
@@ -186,9 +168,4 @@ struct SettingsView: View {
         case .signInRequired: "Signed out"
         }
     }
-}
-
-private struct ManageSubscription: View {
-    @State private var show = false
-    var body: some View { Button("Manage subscription") { show = true }.manageSubscriptionsSheet(isPresented: $show) }
 }

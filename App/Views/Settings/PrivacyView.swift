@@ -43,9 +43,6 @@ struct PrivacyView: View {
                 )
                 Fact(icon: "bell", title: "Alerts", text: alerts)
                 Fact(
-                    icon: "bag", title: "The App Store",
-                    text: "Apple handles purchases. Handheld learns only whether Pro is active.")
-                Fact(
                     icon: "mic", title: "Dictation",
                     text: dictation
                         ? "Sent to your own computer, where Hermes writes it down with what you set up there. The recording is deleted from this iPhone. Choose this iPhone instead in Settings, Manage Hermes, Voice."
@@ -65,7 +62,7 @@ struct PrivacyView: View {
                 Text("Connections made since you opened the app")
             } footer: {
                 Text(
-                    "Kept in memory and forgotten when the app closes. Apple’s own notification and App Store connections are made by iOS. You can check this list against iOS: Settings, Privacy & Security, App Privacy Report."
+                    "Kept in memory and forgotten when the app closes. Apple’s own notification connections are made by iOS. You can check this list against iOS: Settings, Privacy & Security, App Privacy Report."
                 )
             }
             Section {

@@ -12,23 +12,19 @@ struct PlaybooksSheet: View {
 
 struct PlaybooksList: View {
     @Environment(ProModel.self) private var pro
-    @Environment(Shop.self) private var shop
-    @Environment(Router.self) private var router
     @Environment(\.dismiss) private var dismiss
     @State private var running: Playbook?
     @State private var editing: Playbook?
-    private var full: Bool { !shop.isPro && pro.playbooks.count >= Shop.freePlaybooks }
 
     var body: some View {
         List {
             if !pro.playbooks.isEmpty {
                 Section {
-                    ForEach(Array(pro.playbooks.enumerated()), id: \.element.id) { n, p in
-                        let locked = !shop.isPro && n >= Shop.freePlaybooks
+                    ForEach(pro.playbooks) { p in
                         Button {
-                            if locked { upsell() } else { start(p) }
+                            start(p)
                         } label: {
-                            PlaybookRow(p: p, locked: locked)
+                            PlaybookRow(p: p)
                         }
                         .tint(.primary)
                         .swipeActions {
@@ -49,10 +45,10 @@ struct PlaybooksList: View {
                 Section("Ideas") {
                     ForEach(left) { s in
                         Button {
-                            if full { upsell() } else { withAnimation { pro.save(s) } }
+                            withAnimation { pro.save(s) }
                         } label: {
                             HStack {
-                                PlaybookRow(p: s, locked: false)
+                                PlaybookRow(p: s)
                                 Image(systemName: "plus.circle.fill")
                                     .font(.title3)
                                     .foregroundStyle(.tint)
@@ -67,9 +63,7 @@ struct PlaybooksList: View {
         .navigationTitle("Playbooks").navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
-                Button("New playbook", systemImage: "plus") {
-                    if full { upsell() } else { editing = Playbook(title: "", steps: [""]) }
-                }
+                Button("New playbook", systemImage: "plus") { editing = Playbook(title: "", steps: [""]) }
             }
         }
         .sheet(item: $running) { PlaybookRunner(playbook: $0) { dismiss() } }
@@ -84,23 +78,10 @@ struct PlaybooksList: View {
             running = p
         }
     }
-
-    private func upsell() {
-        // One sheet has to close before the next can open.
-        if router.playbooks {
-            router.playbooks = false
-            Task {
-                try? await Task.sleep(for: .milliseconds(500))
-                router.paywall("Keep as many playbooks as you like")
-            }
-        } else {
-            router.paywall("Keep as many playbooks as you like")
-        }
-    }
 }
 
 private struct PlaybookRow: View {
-    let p: Playbook, locked: Bool
+    let p: Playbook
     @Environment(\.dynamicTypeSize) private var size
     var body: some View {
         HStack(spacing: 12) {
@@ -118,12 +99,6 @@ private struct PlaybookRow: View {
                     .lineLimit(size.isAccessibilitySize ? nil : 1)
             }
             Spacer(minLength: 0)
-            if locked {
-                Image(systemName: "lock.fill")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .accessibilityLabel("Needs Pro")
-            }
         }
         .contentShape(.rect).accessibilityElement(children: .combine)
     }

@@ -18,7 +18,6 @@
       <BuildableProductRunnable runnableDebuggingMode="0">
          <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="7D0DB380A5B95A8BA1DA0BCA" BuildableName="Handheld.app" BlueprintName="Handheld" ReferencedContainer="container:Handheld.xcodeproj"/>
       </BuildableProductRunnable>
-      
    </LaunchAction>
    <ProfileAction buildConfiguration="Release">
       <BuildableProductRunnable runnableDebuggingMode="0">

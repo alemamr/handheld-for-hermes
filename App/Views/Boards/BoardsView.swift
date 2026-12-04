@@ -5,7 +5,6 @@ struct BoardsView: View {
     @Environment(AppModel.self) private var app
     @Environment(Router.self) private var router
     @Environment(BoardsModel.self) private var boards
-    @Environment(Shop.self) private var shop
     @State private var creating = false
 
     var body: some View {
@@ -37,13 +36,7 @@ struct BoardsView: View {
             .refreshable { await boards.refresh() }
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
-                    Button("New board", systemImage: "plus") {
-                        if shop.isPro || boards.boards.count + boards.waiting.count < Shop.freeBoards {
-                            creating = true
-                        } else {
-                            router.paywall("Make as many boards as you like")
-                        }
-                    }
+                    Button("New board", systemImage: "plus") { creating = true }
                 }
             }
             .navigationDestination(for: String.self) { BoardScreen(id: $0) }

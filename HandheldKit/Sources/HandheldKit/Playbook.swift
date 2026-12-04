@@ -133,6 +133,13 @@ public struct ProState: Codable, Sendable {
         return (try? String(decoding: e.encode(self), as: UTF8.self)) ?? "{}"
     }
 
+    /// The file on the computer. The plugin watches the alerts named in "active", so every one that exists is named.
+    public func forComputer() -> JSONValue? {
+        guard var doc = try? JSONValue.parse(encoded()).object else { return nil }
+        doc["active"] = .array(rules.filter { !$0.deleted }.map { .string($0.id) })
+        return .object(doc)
+    }
+
     public func merged(with o: ProState, now: Date = .now) -> ProState {
         func join<T: Syncable>(_ a: [T], _ b: [T]) -> [T] {
             var d = Dictionary(a.map { ($0.id, $0) }, uniquingKeysWith: { $0.updatedAt >= $1.updatedAt ? $0 : $1 })

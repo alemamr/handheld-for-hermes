@@ -32,12 +32,10 @@ struct WelcomeView: View {
         }
         .safeAreaInset(edge: .bottom) {
             VStack(spacing: 10) {
-                Text(
-                    "Everything is free for \(FreePeriod.months) months, with nothing to sign up for. Chat stays free."
-                )
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
+                Text("Free, with nothing to buy and nothing to sign up for.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
                 Button(action: start) { Text("Get started").frame(maxWidth: .infinity) }
                     .buttonStyle(.borderedProminent).controlSize(.large)
                 Button("Look around with sample data") { app.startDemo() }.controlSize(.large)

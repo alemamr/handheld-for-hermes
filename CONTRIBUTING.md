@@ -17,7 +17,7 @@ You need a Mac with Xcode 27 or later. Open `Handheld.xcodeproj`, choose the **H
 ## Before you send it
 
 ```
-xcrun swift-format lint --strict -r --configuration .swift-format App HandheldKit Widgets Share Notify Shared
+xcrun swift-format lint --strict -r --configuration .swift-format App Notify Share Shared HandheldKit UITests Widgets
 tools/privacy-check.sh && tools/test.sh && node --test relay/*.test.mjs && tools/build.sh
 ```
 

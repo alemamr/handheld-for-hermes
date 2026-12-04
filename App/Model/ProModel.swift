@@ -28,9 +28,6 @@ import UserNotifications
 
     func rules(for board: String) -> [WatchRule] { rules.filter { $0.board == board } }
     func goals(for board: String) -> [Goal] { goals.filter { $0.board == board } }
-    /// When Pro ends nothing is deleted; only the free number keeps working.
-    var activeRules: [WatchRule] { app.shop.isPro ? rules : Array(rules.prefix(Shop.freeRules)) }
-    var usableGoals: [Goal] { app.shop.isPro ? goals : Array(goals.prefix(Shop.freeGoals)) }
     func history(_ id: String) -> BoardHistory { histories[id] ?? BoardHistory() }
 
     // MARK: Storage
@@ -98,7 +95,7 @@ import UserNotifications
     }
 
     private func syncOnce() async {
-        guard let api = app.api, app.shop.known else { return }
+        guard let api = app.api else { return }
         let path = "~/.hermes/handheld/app.json"
         do {
             let text = try await api.readText(path)
@@ -121,9 +118,7 @@ import UserNotifications
                     await DiskCache.shared.save(m, "pro.json")
                 }
             }
-            guard var doc = try? JSONValue.parse(state.encoded()).object else { return }
-            doc["active"] = .array(activeRules.map { .string($0.id) })
-            let out = JSONValue.object(doc)
+            guard let out = state.forComputer() else { return }
             if let t = text, let v = try? JSONValue.parse(t), v == out {
                 synced = true
                 await tellHermes(api)
@@ -145,7 +140,7 @@ import UserNotifications
         let ends = loose.prefix(30).map { e -> JSONValue in
             ["title": .string(e.title), "detail": .string(e.detail), "board": .string(e.boardID ?? "")]
         }
-        let aims = usableGoals.prefix(30).compactMap { g -> JSONValue? in
+        let aims = goals.prefix(30).compactMap { g -> JSONValue? in
             guard let p = progress(g) else { return nil }
             return ["goal": .string(g.title), "now": .number(p), "target": .number(g.target)]
         }
@@ -159,19 +154,14 @@ import UserNotifications
         } catch {}
     }
 
-    func entitlementChanged() {
-        share()
-        rethink()
-        Task { await sync() }
-    }
-
     private func share() {
         let p =
-            app.shop.isPro && !app.isDemo
-            ? playbooks.filter { $0.blanks.count <= 1 }
+            app.isDemo
+            ? []
+            : playbooks.filter { $0.blanks.count <= 1 }
                 .map {
                     SharedPlaybook(id: $0.id, title: $0.title, icon: $0.icon, steps: $0.steps, blank: $0.sharedBlank)
-                } : []
+                }
         SharedPlaybook.save(Array(p.prefix(20)))
     }
 
@@ -180,7 +170,7 @@ import UserNotifications
     func boardUpdated(from old: Board?, to new: Board, edits: BoardEdits?) {
         histories[new.id, default: BoardHistory()].record(from: old, to: new)
         if !macIsWatching {
-            for r in activeRules where r.board == new.id {
+            for r in rules where r.board == new.id {
                 for h in r.hits(from: old, to: new, edits: edits) {
                     app.inbox.addLocal(
                         InboxEvent(id: h.id, kind: .board, title: h.title, body: h.body, boardID: new.id, date: .now))
@@ -269,7 +259,7 @@ import UserNotifications
 
     func progress(_ g: Goal) -> Double? { g.progress(app.boards.board(g.board), history(g.board)) }
     private func checkGoals() {
-        for g in usableGoals {
+        for g in goals {
             if let p = progress(g), g.target > 0, p >= g.target { award(.goal, g.id + "|" + g.periodKey(.now)) }
         }
     }
@@ -288,10 +278,6 @@ import UserNotifications
     }
 
     func saveAsPlaybook(title: String, ask: String) {
-        guard app.shop.isPro || playbooks.count < Shop.freePlaybooks else {
-            app.router.paywall("Keep as many playbooks as you like")
-            return
-        }
         save(Playbook(title: String(title.prefix(60)), steps: [ask]))
         app.toast("Saved to Playbooks")
     }
@@ -349,10 +335,10 @@ import UserNotifications
 
     var brief: Brief {
         Brief(
-            waiting: app.waitingStores.map(\.title), loose: app.shop.isPro ? loose : loose.filter { $0.kind == .soon },
+            waiting: app.waitingStores.map(\.title), loose: loose,
             results: app.inbox.unread.filter { Date.now.timeIntervalSince($0.date) < 2 * 86400 },
             boards: app.boards.visible.map { ($0.title, app.boards.changes[$0.id]?.count ?? 0, $0.summary) },
-            goals: usableGoals.compactMap { g in progress(g).map { (g.title, $0, g.target) } },
+            goals: goals.compactMap { g in progress(g).map { (g.title, $0, g.target) } },
             next: app.automations.upcoming.compactMap { j in j.nextRun.map { (j.name, $0) } })
     }
 
@@ -360,7 +346,7 @@ import UserNotifications
     private func schedule() {
         let center = UNUserNotificationCenter.current()
         let d = UserDefaults.standard
-        let on = app.shop.isPro && !app.isDemo && app.push.permission == .allowed
+        let on = !app.isDemo && app.push.permission == .allowed
         let reminders =
             on && (d.object(forKey: Prefs.reminders) as? Bool ?? true) ? BoardReminder.upcoming(app.boards.boards) : []
         let preview = d.object(forKey: Prefs.previews) as? Bool ?? true

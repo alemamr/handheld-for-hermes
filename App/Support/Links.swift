@@ -8,5 +8,4 @@ nonisolated enum Links {
     static var source: URL? { repo.flatMap { URL(string: "https://github.com/\($0)") } }
     static var privacy: URL? { site.flatMap { URL(string: $0 + "/privacy.html") } }
     static var support: URL? { site.flatMap { URL(string: $0 + "/support.html") } }
-    static let terms = URL(string: "https://www.apple.com/legal/internet-services/itunes/dev/stdeula/")!
 }
