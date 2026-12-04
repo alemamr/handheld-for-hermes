@@ -679,7 +679,7 @@ private func pipeline(_ rows: [(String, String, String)], updated: Date = at(2))
 }
 
 @Suite struct NoLimitTests {
-    /// The plugin watches only the alerts named in "active". One left out would stop without a word.
+    /// A plugin before 1.6.4 watches only the alerts named in "active". One left out would stop without a word.
     @Test func theComputerWatchesEveryAlert() throws {
         var s = ProState()
         s.rules = (1...5).map { WatchRule(board: "b\($0)", boardTitle: "B", kind: .changed) }

@@ -250,8 +250,6 @@ class Watcher:
         seen.mkdir(mode=0o700, exist_ok=True)
         app = _load(self.root / "app.json") or {}
         rules = self._rules(app)
-        if isinstance(app.get("active"), list):  # the phone says which ones are switched on
-            rules = [r for r in rules if r.get("id") in app["active"]]
         fired = (_load(seen / ".fired.json") or {}).get("ids") or []
         sent, dirty = 0, False
         for p in sorted(boards.glob("*.json")):

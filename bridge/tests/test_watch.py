@@ -56,6 +56,28 @@ class T(unittest.TestCase):
         put(("D", "Offer"))
         self.assertEqual(w.check(), 0)
 
+    def test_watches_what_hermes_saved(self):
+        """An alert Hermes made is watched before the phone has opened and seen it."""
+        import os
+        root = pathlib.Path(tempfile.mkdtemp())
+        (root / "boards").mkdir()
+        got = []
+        f = root / "boards" / "jobs.json"
+
+        def put(n, status):
+            f.write_text(json.dumps({"title": "Jobs", "updated_at": n, "widgets": [{"id": "t", "type": "table", "columns": ["c", "s"], "rows": [{"id": "A", "c": "A", "s": status}]}]}))
+            os.utime(f, (n, n))
+        rule = {"board": "jobs", "kind": "equals", "widget": "t", "field": "s", "updatedAt": "2026-12-01T10:00:00Z"}
+        mine = [{**rule, "id": "phone", "value": "Rejected"}, {**rule, "id": "off", "value": "Offer", "enabled": False}]
+        (root / "app.json").write_text(json.dumps({"rules": mine, "active": ["phone"]}))
+        (root / "from-hermes.json").write_text(json.dumps({"rules": [{**rule, "id": "hermes", "value": "Offer"}]}))
+        w = W.Watcher(root, got.append, D._write)
+        put(1800000000, "Applied")
+        self.assertEqual(w.check(), 0)
+        put(1800000060, "Offer")
+        self.assertEqual(w.check(), 1)
+        self.assertEqual([e["body"] for e in got], ["A: Offer"])
+
     def test_ntfy_opens_the_board(self):
         sent = []
         D._post = lambda u, d, h: sent.append(json.loads(d)) or 200

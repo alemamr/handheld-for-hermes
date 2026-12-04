@@ -353,13 +353,11 @@ private actor SharedLogin {
         var st = ProState()
         let on = WatchRule(
             board: id, boardTitle: "Prices", kind: .below, widget: "k", item: "Best", field: "value", number: 1000)
-        let off = WatchRule(board: id, boardTitle: "Prices", kind: .changed)
+        let off = WatchRule(board: id, boardTitle: "Prices", kind: .changed, enabled: false)
         st.rules = [on, off]
-        var doc = try JSONValue.parse(st.encoded()).object!
-        doc["active"] = [.string(on.id)]
         try await put("$1,200", 0)
         try await api.writeText(
-            "~/.hermes/handheld/app.json", String(decoding: JSONValue.object(doc).data(), as: UTF8.self))
+            "~/.hermes/handheld/app.json", String(decoding: try #require(st.forComputer()).data(), as: UTF8.self))
         try await Task.sleep(for: .seconds(14))
         try await put("$950", 60)
         var hits: [InboxEvent] = []

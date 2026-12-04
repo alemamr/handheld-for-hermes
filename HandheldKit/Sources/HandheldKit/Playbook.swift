@@ -133,7 +133,7 @@ public struct ProState: Codable, Sendable {
         return (try? String(decoding: e.encode(self), as: UTF8.self)) ?? "{}"
     }
 
-    /// The file on the computer. The plugin watches the alerts named in "active", so every one that exists is named.
+    /// The file on the computer. Plugins before 1.6.4 watch only the alerts named in "active", so every one is named.
     public func forComputer() -> JSONValue? {
         guard var doc = try? JSONValue.parse(encoded()).object else { return nil }
         doc["active"] = .array(rules.filter { !$0.deleted }.map { .string($0.id) })
