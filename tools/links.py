@@ -23,7 +23,7 @@ for k, ok in (("repo", r"([\w.-]+/[\w.-]+)?"), ("site", r"(https://[\w./-]*\w)?"
 
 C["app_id"] = ""
 if "--find-app" in sys.argv and not C["app_store"] and C["owner"]:
-    # Once the app is on sale, the page links to it by itself. The seller has to match, not only the app's id.
+    # Once the app is in the App Store, the page links to it by itself. The seller has to match, not only the app's id.
     bundle = re.search(r'^APP_ID = "(.*?)"', (ROOT / "tools/genproj.py").read_text(), re.M).group(1)
     try:
         ask = "https://itunes.apple.com/lookup?" + urllib.parse.urlencode({"bundleId": bundle})

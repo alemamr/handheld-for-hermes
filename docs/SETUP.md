@@ -13,7 +13,7 @@ In the App Store it is "Handheld for Hermes Agent", and Handheld under the icon.
 5. `tools/testflight.sh`. It builds and uploads; run it again for every update.
 6. In App Store Connect, TestFlight, make an internal group and add yourself. Then install Apple's TestFlight app on the iPhone and accept.
 
-TestFlight builds have Apple push turned on and Pro unlocked. They stop after 90 days; upload again before then.
+TestFlight builds have Apple push turned on. They stop after 90 days; upload again before then.
 
 To use your own Apple push key: Certificates, Identifiers & Profiles, Keys, +, Apple Push Notifications service. Save the downloaded file in `~/.hermes/handheld/` and write `apns.json` as described under Instant alerts.
 
@@ -25,7 +25,7 @@ To use your own Apple push key: Certificates, Identifiers & Profiles, Keys, +, A
 4. Open `Handheld.xcodeproj`, choose the **Handheld Sideload** scheme and your iPhone, pick your team under Signing for the app, widget and share targets, and press Run.
 5. On the iPhone: Settings, General, VPN & Device Management, trust your certificate.
 
-A free Apple Account has limits Apple sets: the app stops opening after 7 days until you press Run again, and Apple push isn't available. The Sideload build unlocks Pro.
+A free Apple Account has limits Apple sets: the app stops opening after 7 days until you press Run again, and Apple push isn't available.
 
 ## Connect
 
@@ -53,7 +53,7 @@ When something is wrong later, the app's "Fix" names the problem (offline, Tails
 
 The setup above installs the plugin. Hermes loads it straight away; no restart.
 
-- **Free:** the app walks you through ntfy. Alerts pass through ntfy's public server under a random topic. Turn off previews to keep the contents out.
+- **Without a paid Apple Developer account:** the app walks you through ntfy. Alerts pass through ntfy's public server under a random topic. Turn off previews to keep the contents out.
 - **With a paid Apple Developer account:** create an APNs key and save `~/.hermes/handheld/apns.json`:
   `{"key_path": "~/.hermes/handheld/AuthKey_XXXX.p8", "key_id": "XXXX", "team_id": "YYYY"}`. Use the normal **Handheld** scheme. Approve and Deny then work from the lock screen.
 
@@ -71,28 +71,14 @@ Or on any Linux host with Node 22+: `RELAY_SECRET=… APNS_KEY_FILE=… APNS_KEY
 
 The Cloudflare version has not been run against real Apple push yet. If Workers can't reach Apple over HTTP/2, use the Node version; the code is the same.
 
-## Free and Pro
+## What is kept on the computer
 
-Everything is open for two months from the first download. Apple keeps that date with the Apple Account (`AppTransaction`), so there is no signup and reinstalling doesn’t start over. Then:
-
-| | Free | Pro |
-|---|---|---|
-| Chat, approvals, notifications, automations, widgets, share sheet, levels and badges | Yes | Yes |
-| Boards | 2 | Unlimited |
-| Playbooks (repeatable multi-step tasks) | 2 | Unlimited, also in the share sheet |
-| Board alerts | 1 | Unlimited |
-| Goals | 1 | Unlimited |
-| Loose ends | The most pressing one | All, with drafted next steps |
-| Board history | 7 days | All of it |
-| Brief | Read it | Spoken, every morning, and through Siri |
-| Date reminders, PDF and spreadsheet export | | Yes |
-
-If Pro ends, nothing is deleted. The limits are in `Shop`. Alerts, goals, playbooks and progress are kept in `~/.hermes/handheld/app.json` on the computer, so they survive reinstalling.
+Alerts, goals, playbooks and progress are kept in `~/.hermes/handheld/app.json` on the computer, so they survive reinstalling.
 
 ## Develop
 
 - `tools/genproj.py` writes the Xcode project; new files in `App`, `Widgets` or `Shared` need no project edit.
 - `xcrun swift-format format -i -r App HandheldKit …` formats the code; the rules are in `.swift-format`.
 - `swift test --package-path HandheldKit` runs the logic tests. `HANDHELD_LAB=<url>` also runs them against a throwaway gateway. Never point it at a real one.
-- `xcodebuild test -scheme Handheld …` runs the StoreKit tests. `tools/test.sh` runs the logic and push plugin tests, `tools/storetest.sh` the purchase tests, `tools/uitest.sh` whole journeys in the Simulator.
+- `tools/test.sh` runs the logic and push plugin tests, `tools/uitest.sh` whole journeys in the Simulator.
 - Board alerts are worked out twice, in `Watch.swift` and `bridge/handheld-push/watch.py`. `bridge/tests/watch_vectors.json` is run by both and keeps them the same.

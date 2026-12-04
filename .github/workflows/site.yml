@@ -5,7 +5,7 @@ on:
     branches: [main]
     paths: [site/**, tools/links.py, Config/public.json, store/screenshots/**]
   schedule:
-    - cron: "17 6 * * *" # once the app is on sale, the page links to it within a day
+    - cron: "17 6 * * *" # once the app is in the App Store, the page links to it within a day
 permissions:
   contents: read
   pages: write

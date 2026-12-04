@@ -4,13 +4,15 @@
 
 Give it work, watch every step, approve what it does, and keep its results on live boards, from anywhere. No account, no analytics, no server that can read your data.
 
-![Handheld](docs/pro-screens.png)
+![Handheld](docs/screens.png)
 
 ## Why it exists
 
 An agent that works on your computer for an hour is only useful if you find out when it finishes, can answer when it asks, and can find the result later. In a mobile browser, iOS suspends the page, alerts stop and results get lost in the chat history.
 
 ## What it fixes
+
+Everything in the right-hand column is in the app for everyone. Handheld is free, with no purchases and no ads.
 
 | Hermes in a phone's browser | With Handheld |
 |---|---|
@@ -74,7 +76,7 @@ The app talks only to your Hermes. Alerts are encrypted by your computer and ope
 
 ## What's in here
 
-- **`App/`** SwiftUI, iOS 26+, Swift 6 strict concurrency, no third-party code. Widgets, Live Activity, Siri and Shortcuts, share sheet, StoreKit 2.
+- **`App/`** SwiftUI, iOS 26+, Swift 6 strict concurrency, no third-party code. Widgets, Live Activity, Siri and Shortcuts, share sheet.
 - **`HandheldKit/`** the logic, as a package with no user interface.
 - **`bridge/`** the Hermes plugin (Python, standard library): durable alerts, board rules, and the `hermes handheld` setup command.
 - **`relay/`** the alert relay (about 110 lines, no dependencies). Runs on Cloudflare Workers or any Node host.
@@ -85,7 +87,6 @@ The app talks only to your Hermes. Alerts are encrypted by your computer and ope
 tools/privacy-check.sh     nothing can track, log or phone home
 tools/test.sh              logic and plugin tests
 node --test relay/*.test.mjs         relay tests
-tools/storetest.sh         purchase tests against Apple's simulated store
 tools/uitest.sh            UI flows, random taps and Apple's accessibility audit
 tools/build.sh             the app, with no warnings
 ```
@@ -98,6 +99,6 @@ The logic tests also run end to end against a throwaway Hermes gateway when `HAN
 
 ## License
 
-[Mozilla Public License 2.0](LICENSE): use it, read it, change it, and publish your changes to these files if you distribute them. The name and icon are [not included](TRADEMARKS.md). Pro in the App Store version pays for the work and the relay; building it yourself is free.
+[Mozilla Public License 2.0](LICENSE): use it, read it, change it, and publish your changes to these files if you distribute them. The name and icon are [not included](TRADEMARKS.md).
 
 Made by [Alemam Alrefaei](https://github.com/alemamr). Handheld is independent and not affiliated with Nous Research.

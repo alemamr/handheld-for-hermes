@@ -22,10 +22,6 @@ Each code works once and lasts about two minutes. Run `hermes handheld` again fo
 
 In Handheld, open Settings, Notifications, and send a test. If it doesn't arrive, check iOS Settings, Notifications, Handheld, and any Focus you have on. Nothing is lost meanwhile: every result is also under Today.
 
-## Purchases
-
-**Restore** them in Settings, Handheld Pro. **Cancel** in iOS Settings, your name, Subscriptions. **Refunds** are handled by Apple at [reportaproblem.apple.com](https://reportaproblem.apple.com). Deleting the app doesn't cancel a subscription. If Pro ends, nothing of yours is deleted.
-
 ## Remove everything
 
 In the app: Settings, *Where your data goes*, *Erase everything on this iPhone*. On the computer: `hermes plugins remove handheld-push`. To end every sign-in: `hermes dashboard password`.

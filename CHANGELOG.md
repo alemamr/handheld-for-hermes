@@ -9,5 +9,5 @@
 - Manage Hermes: commands, skills, plugins, channels, memory, models, updates
 - End-to-end encrypted alerts and pairing by QR code
 - Widgets, Live Activity, Siri and Shortcuts, share sheet, iPad layout
-- Every feature open for the first two months
+- Free, with every feature open to everyone
 - Plugin 1.6.3

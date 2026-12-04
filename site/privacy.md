@@ -24,9 +24,9 @@ Alerts are encrypted by your computer and can be opened only by your iPhone. The
 
 Keys you type for a plugin, app or channel go straight to your computer and aren’t kept on your iPhone.
 
-## Purchases
+## The App Store
 
-Apple handles them. We learn only whether Pro is active, on your device. The two free months are counted on your device from the date Apple recorded for your first download. Apple gives developers summary sales and, if you share analytics with developers in iOS settings, app statistics.
+Apple tells developers how many times an app was downloaded and, if you share analytics with developers in iOS settings, app statistics.
 
 ## Microphone, camera and photos
 

@@ -71,7 +71,6 @@ Ephemeral network sessions with no cache or cookies. Caches excluded from backup
 - **End to end** against a sandboxed real Hermes with a fake model: streaming, interruption, approvals, replay, files, schedules, pairing, sharing, alerts from the computer.
 - **Plugin**: retries, reloads mid-task, setup from 16 starting points, what may reach a log.
 - **Relay**: malformed input, limits, every answer Apple gives, HTTP/2 reconnects.
-- **Store**: purchase, expiry, refund, the two free months and what happens when they end.
 - **In the Simulator**: whole journeys, hundreds of random taps, Apple's accessibility audit.
 - **By hand in the Simulator**: every screen, light and dark, largest text, offline, app killed.
 - **On each system**: a real Hermes on macOS, Windows, Linux and Docker, set up from nothing, sending every kind of alert (`bridge/tests/live.py`, `live_setup.py`).
