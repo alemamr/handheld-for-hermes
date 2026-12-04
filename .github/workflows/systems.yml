@@ -8,6 +8,9 @@ on:
     - cron: "41 5 * * 1" # and against each new Hermes
 permissions:
   contents: read
+concurrency: # only the newest version matters
+  group: systems-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   installed:
     strategy:
