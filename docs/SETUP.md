@@ -29,15 +29,25 @@ A free Apple Account has limits Apple sets: the app stops opening after 7 days u
 
 ## Connect
 
-On the computer that runs Hermes, double-click `bridge/Set up Handheld.command`, or in Terminal:
+On the computer that runs Hermes, on any system:
 
-    bridge/install.sh && hermes handheld
+    hermes plugins install alemam-alrefaei/handheld-for-hermes/bridge/handheld-push --enable
+    hermes handheld
 
-It checks everything first and changes only what's missing: the plugin, Hermes's web connection, a sign-in, Tailscale and a private address. It never replaces an existing Tailscale share, refuses a public one, and asks before restarting a busy Hermes. Then it opens a page with a QR code. In the app: Get started, and scan.
+From a copy of this project on a Mac or Linux, `bridge/install.sh` does the first step.
+
+It checks everything first and changes only what's missing: the plugin, Hermes's web connection, a sign-in, Tailscale and a private address. It never replaces an existing Tailscale share, refuses a public one, and asks before restarting a busy Hermes. Then it shows a QR code, in the browser or, without a screen, in the terminal. In the app: Get started, and scan.
 
 The code holds a one-time sign-in from Hermes itself, good for two minutes and one use. It never contains your password. `hermes handheld check` says what works and what doesn't. Without Tailscale, use your own https address: `hermes handheld --address https://…`.
 
 When something is wrong later, the app's "Fix" names the problem (offline, Tailscale off, different Tailscale account, computer asleep, Hermes stopped…), says what to do, and reconnects by itself.
+
+### Other places
+
+- **A server, over SSH, or a NAS:** the code appears in the terminal. Links to open appear as text; open them anywhere.
+- **Docker:** Tailscale belongs on the computer around the container. Run the container with `--network host` (or publish port 9120 to 127.0.0.1 and set `webapp.host` to `0.0.0.0`). There, `tailscale serve --bg 9120`. Then, with the address it prints: `docker exec -it hermes hermes handheld --address https://…`.
+- **WSL:** works like Linux. If Tailscale is only on Windows, that one is used. Not covered by the tests.
+- **Hermes in a terminal window:** it can't restart itself, so setup asks you to start it again and carries on. `hermes gateway install` makes it start by itself, so alerts also come after a reboot.
 
 ## Instant alerts
 

@@ -10,6 +10,10 @@ Open Handheld and tap **Fix**. It names the problem, says what to do and reconne
 
 On the computer, `hermes handheld check` says what works and what doesn't, and changes nothing.
 
+## Hermes on a server, in Docker or in WSL
+
+Without a screen, the code appears in the terminal, and links appear as text to open anywhere. In Docker, Tailscale belongs on the computer around the container: the [setup guide](https://github.com/{{repo}}/blob/main/docs/SETUP.md#other-places) has the steps. If Hermes runs in a terminal window, alerts stop when that window closes; `hermes gateway install` makes it start by itself.
+
 ## The code won't scan
 
 Each code works once and lasts about two minutes. Run `hermes handheld` again for a new one, or use *Copy the code* under it and *Paste code* in the app.

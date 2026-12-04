@@ -13,6 +13,7 @@ enum SetupGuide {
             ?? "hermes handheld"
     }
     static let getHermes = "curl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash"
+    static let getHermesOnWindows = "iex (irm https://hermes-agent.nousresearch.com/install.ps1)"
     static let hermesSite = URL(string: "https://hermes-agent.nousresearch.com")!
     static let tailscaleStore = URL(string: "https://apps.apple.com/app/tailscale/id1470499037")!
     static let ntfyStore = URL(string: "https://apps.apple.com/app/ntfy/id1625396347")!

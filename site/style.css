@@ -311,10 +311,10 @@ footer p {
     padding: 0;
     width: auto !important;
   }
-  td:nth-of-type(1)::before {
+  .sees td:nth-of-type(1)::before {
     content: 'Chats and boards: ';
   }
-  td:nth-of-type(2)::before {
+  .sees td:nth-of-type(2)::before {
     content: 'Alerts: ';
   }
   td {

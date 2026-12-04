@@ -10,6 +10,31 @@ Give it work, watch every step, approve what it does, and keep its results on li
 
 An agent that works on your computer for an hour is only useful if you find out when it finishes, can answer when it asks, and can find the result later. In a mobile browser, iOS suspends the page, alerts stop and results get lost in the chat history.
 
+## What it fixes
+
+| Hermes in a phone's browser | With Handheld |
+|---|---|
+| You walk away and don't know it finished, failed or is waiting for you | An alert for each, and Approve or Deny from the Lock Screen |
+| A browser tab loses its place when you lock the phone or lose signal | The chat catches up from where it was, and what you wrote offline goes out once, in order |
+| You can't tell what it's doing | Each search, site, command and file as it happens. Guide it, ask on the side, or stop it |
+| Good results sink into old chats | Boards Hermes keeps up to date, with what changed marked and alerts when it matters |
+| Skills, models, schedules and memory need a terminal | Manage them from the phone |
+| Getting at your computer from outside is hard to do safely | One command and one code to scan. Nothing is opened to the internet |
+| Alerts sent through other services can be read there | Locked by your computer, opened on your phone |
+
+## Where Hermes can run
+
+Handheld doesn't care what your computer is. [These tests](.github/workflows/systems.yml) install a real Hermes on each system, run real tasks with a stand-in model, and check that every kind of alert leaves the computer, encrypted, also when the connection fails or Hermes crashes first. The last step, from Apple to a phone, isn't part of them.
+
+| | |
+|---|---|
+| **macOS** | Apple silicon |
+| **Windows** | 11 on ARM, Server 2025 on Intel/AMD |
+| **Linux** | Ubuntu (Intel/AMD and ARM), Debian, Fedora, Arch |
+| **Docker** | The official image, Intel/AMD and ARM |
+
+[![Systems](https://github.com/alemam-alrefaei/handheld-for-hermes/actions/workflows/systems.yml/badge.svg?branch=main)](https://github.com/alemam-alrefaei/handheld-for-hermes/actions/workflows/systems.yml) WSL, servers without a screen and NAS boxes: see [setting up](docs/SETUP.md#other-places).
+
 ## How it fits together
 
 ```mermaid
@@ -67,7 +92,7 @@ tools/build.sh             the app, with no warnings
 
 The logic tests also run end to end against a throwaway Hermes gateway when `HANDHELD_LAB` points at one.
 
-**Not covered by automation:** camera, Face ID, real push delivery, widgets on a Lock Screen, and Windows or Linux hosts. See [testing notes](docs/ARCHITECTURE.md#testing).
+**Not covered by automation:** camera, Face ID, real push delivery, and widgets on a Lock Screen. See [testing notes](docs/ARCHITECTURE.md#testing).
 
 [Set it up or build it](docs/SETUP.md) · [Contribute](CONTRIBUTING.md) · [Report a security problem](SECURITY.md)
 

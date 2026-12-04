@@ -74,4 +74,5 @@ Ephemeral network sessions with no cache or cookies. Caches excluded from backup
 - **Store**: purchase, expiry, refund, the two free months and what happens when they end.
 - **In the Simulator**: whole journeys, hundreds of random taps, Apple's accessibility audit.
 - **By hand in the Simulator**: every screen, light and dark, largest text, offline, app killed.
-- **Not yet**: real iPhone, real Apple push, camera, Face ID, Windows, Linux.
+- **On each system**: a real Hermes on macOS, Windows, Linux and Docker, set up from nothing, sending every kind of alert (`bridge/tests/live.py`, `live_setup.py`).
+- **Not yet**: real iPhone, real Apple push, camera, Face ID, WSL.

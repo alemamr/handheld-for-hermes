@@ -79,9 +79,11 @@ struct ComputerStep: View {
                             "Type this and press **Enter**:",
                         ] : ["Open a **terminal** window.", "Type this and press **Enter**:"])
             CommandCard(command: SetupGuide.command(windows: kind == "win"))
-            Text("It sets up anything that’s missing, then opens a page with a square code.")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
+            Text(
+                "It sets up anything that’s missing, then shows a square code. On a server, the code appears in the terminal."
+            )
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
             DisclosureGroup("It didn’t work") {
                 VStack(alignment: .leading, spacing: 14) {
                     Help(
@@ -118,17 +120,18 @@ struct ComputerStep: View {
 }
 
 struct InstallStep: View {
+    @AppStorage("setupComputer") private var kind = "mac"
     var body: some View {
         StepPage(
             number: nil, title: "Get Hermes first",
             text: "Hermes is a free AI agent that runs on your own computer. Handheld is the remote for it."
         ) {
             Numbered(items: [
-                "On a Mac or Linux computer, open **Terminal**.",
+                kind == "win" ? "Open **Start**, type **PowerShell**, and press **Enter**." : "Open **Terminal**.",
                 "Type this and press **Return**, then answer its questions:",
             ])
-            CommandCard(command: SetupGuide.getHermes)
-            Text("On Windows, follow the steps on the Hermes website. When Hermes answers you, come back here.")
+            CommandCard(command: kind == "win" ? SetupGuide.getHermesOnWindows : SetupGuide.getHermes)
+            Text("Docker and other systems are on the Hermes website. When Hermes answers you, come back here.")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
         } actions: {
