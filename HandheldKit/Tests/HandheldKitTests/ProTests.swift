@@ -677,3 +677,27 @@ private func pipeline(_ rows: [(String, String, String)], updated: Date = at(2))
         #expect(Set(h.digests.map(\.id)).count == 5)
     }
 }
+
+@Suite struct NoLimitTests {
+    /// The plugin watches only the alerts named in "active". One left out would stop without a word.
+    @Test func theComputerWatchesEveryAlert() throws {
+        var s = ProState()
+        s.rules = (1...5).map { WatchRule(board: "b\($0)", boardTitle: "B", kind: .changed) }
+        s.rules[4].deleted = true
+        let doc = try #require(s.forComputer()?.object)
+        #expect(doc["active"]?.array?.compactMap(\.string) == s.rules.prefix(4).map(\.id))
+        #expect(doc["rules"]?.array?.count == 5, "a deletion still has to reach the other devices")
+    }
+
+    @Test func keepsAsManyAsThereAre() throws {
+        var s = ProState()
+        s.rules = (1...5).map { WatchRule(board: "b\($0)", boardTitle: "B", kind: .changed) }
+        s.goals = (1...5).map { Goal(title: "Goal \($0)", board: "b", metric: "stat/n", target: 1, period: .week) }
+        s.playbooks = (1...5).map { Playbook(title: "Playbook \($0)", steps: ["Do it"]) }
+        let text = String(decoding: try #require(s.forComputer()).data(), as: UTF8.self)
+        let back = ProState().merged(with: try #require(ProState.decode(text)))
+        #expect(back.rules.map(\.id) == s.rules.map(\.id))
+        #expect(back.goals.map(\.id) == s.goals.map(\.id))
+        #expect(back.playbooks.map(\.id) == s.playbooks.map(\.id))
+    }
+}

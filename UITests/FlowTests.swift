@@ -82,6 +82,43 @@ import XCTest
         XCTAssertEqual(y, y.sorted())
     }
 
+    /// The sample data holds two boards, two goals, two playbooks and an alert. One more of each has to open.
+    func testNothingIsHeldBack() throws {
+        let a = launch(demo: true)
+        func shows(_ title: String) { XCTAssertTrue(a.navigationBars[title].waitForExistence(timeout: 5), title) }
+        func choose(_ item: String) {
+            a.navigationBars.buttons["More"].firstMatch.tap()
+            XCTAssertTrue(a.buttons[item].firstMatch.waitForExistence(timeout: 5), item)
+            a.buttons[item].firstMatch.tap()
+        }
+        XCTAssertTrue(a.tabBars.buttons["Boards"].waitForExistence(timeout: 15))
+        a.tabBars.buttons["Boards"].tap()
+        a.buttons["New board"].firstMatch.tap()
+        shows("New board")
+        a.buttons["Cancel"].firstMatch.tap()
+        a.staticTexts["Job search"].firstMatch.tap()
+        for (tool, add, editor) in [("Goals", "Set a goal", "Goal"), ("Alerts", "Add an alert", "Alert")] {
+            choose(tool)
+            XCTAssertTrue(a.buttons[add].firstMatch.waitForExistence(timeout: 5), add)
+            a.buttons[add].firstMatch.tap()
+            shows(editor)
+            a.buttons["Cancel"].firstMatch.tap()
+            shows(tool)
+            a.navigationBars.buttons.firstMatch.tap()
+        }
+        choose("History")
+        XCTAssertTrue(a.buttons["All"].firstMatch.waitForExistence(timeout: 5), "the whole history can be chosen")
+        a.navigationBars.buttons.firstMatch.tap()
+        choose("Export")
+        shows("Export")
+        a.buttons["Done"].firstMatch.tap()
+        a.tabBars.buttons["Today"].tap()
+        a.buttons["Playbooks"].firstMatch.tap()
+        shows("Playbooks")
+        a.buttons["New playbook"].firstMatch.tap()
+        shows("New playbook")
+    }
+
     /// Hundreds of random taps, swipes, rotations and trips to the Home Screen. Seeded, so a failure can be repeated:
     /// TEST_RUNNER_SEED=7 tools/uitest.sh FlowTests/testSurvivesCarelessTapping
     func testSurvivesCarelessTapping() {
