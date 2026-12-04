@@ -273,6 +273,19 @@ tbody th {
   gap: 48px 56px;
   padding-block: 112px 120px;
 }
+.note p {
+  color: var(--ink);
+  font: 1.375rem/1.5 var(--serif);
+  max-width: 34em;
+}
+.note .by {
+  margin-top: 16px;
+  color: var(--soft);
+  font:
+    1.0625rem/1.5 -apple-system,
+    system-ui,
+    sans-serif;
+}
 pre {
   margin: 12px 0;
   padding: 14px 16px;
@@ -289,6 +302,9 @@ pre code {
 .plain p + p,
 .plain pre + p {
   margin-top: 12px;
+}
+.plain > div {
+  min-width: 0;
 }
 .plain h2 {
   font-size: 1.75rem;
