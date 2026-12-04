@@ -97,7 +97,7 @@ class Computer:
         self.ticks += 1
         for f in self.on_tick:
             f(self, self.ticks)
-        if self.ticks > 120:
+        if self.ticks > 400:
             raise AssertionError("waited forever")
 
 
@@ -107,6 +107,7 @@ class T(unittest.TestCase):
         saved = pair.run, pair.alive, pair.time.sleep, pair.find_tailscale, pair.webbrowser.open, pair.pause, pair.MAC, pair.shutil.which
         pair.screen = lambda: c.screen
         pair.run, pair.alive = c.run, c.alive
+        pair.background = lambda *a: types.SimpleNamespace(poll=lambda code=c.run(["hermes", *a])[0]: code)
         pair.time = types.SimpleNamespace(sleep=c.sleep, time=lambda: c.ticks * 2.0)
         pair.find_tailscale = lambda: "/ts" if c.installed else None
         pair.webbrowser = types.SimpleNamespace(open=lambda u: c.opened.append(u) or True)
@@ -245,7 +246,7 @@ class T(unittest.TestCase):
     def test_hermes_in_a_window_is_started_by_the_person(self):
         c = Computer(settings={"webapp.enabled": "false"})
         c.service = False
-        c.on_tick = [lambda c, n: setattr(c, "gateway_up", n >= 100)]
+        c.on_tick = [lambda c, n: setattr(c, "gateway_up", n >= 300)]
         self.setup_on(c)
         self.assertIn("Start Hermes again the way you usually do", c.said)
 

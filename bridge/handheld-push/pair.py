@@ -89,6 +89,17 @@ def hermes(*args, timeout=180, stdin=None, quiet=False):
     return run([exe, *args], timeout, stdin, quiet)
 
 
+def background(*args):
+    """For a command that may go on running: without a service, restarting Hermes becomes Hermes."""
+    exe = os.environ.get("HANDHELD_HERMES") or shutil.which("hermes") or sys.argv[0]
+    own = {"creationflags": 0x08000200} if os.name == "nt" else {"start_new_session": True}  # no window, own group
+    try:
+        return subprocess.Popen([exe, *args], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL, **own)
+    except OSError:
+        return None
+
+
 def setting(key):
     code, out = hermes("config", "get", key, quiet=True)
     line = next((x.strip() for x in reversed(out.splitlines()) if x.strip()), "")
@@ -312,37 +323,37 @@ class Setup:
             pause("Press Return to restart Hermes now.")
         else:
             note("Restarting Hermes so the changes take effect.")
-        hermes("gateway", "restart", timeout=300)
-        self.come_back()
+        self.come_back("restart")
         self.restart = False
         done("Hermes restarted")
 
-    def come_back(self):
-        """Hermes that runs in a window, not as a service, was only stopped by the restart."""
-        if self.answers(90):
-            return
-        hermes("gateway", "start", timeout=120)
-        if self.answers(90):
-            return
-        wait_for("Restart the container Hermes runs in. This carries on by itself if it stays open; "
-                 "otherwise run `hermes handheld` again." if CONTAINER else
-                 "Start Hermes again the way you usually do, for example with `hermes gateway run` in another window. "
-                 "This carries on by itself. (`hermes gateway install` makes Hermes start by itself from then on.)",
-                 lambda: alive(self.local))
+    def come_back(self, *steps):
+        for step in (*steps, "start"):
+            if self.answers(background("gateway", step)):
+                return
+        wait_for("Start Hermes again the way you usually do, for example with `hermes gateway run` in another window"
+                 + (", or restart its container" if CONTAINER else "") + ". This carries on by itself. "
+                 "(`hermes gateway install` makes Hermes start by itself from then on.)", lambda: alive(self.local))
 
-    def answers(self, seconds):
-        end = time.time() + seconds
+    def answers(self, command, seconds=180):
+        """Whether Hermes is there again: the command has ended, or Hermes was gone and is back."""
+        end, gone, ended = time.time() + seconds, False, None
         while time.time() < end:
-            if alive(self.local):
+            up, code = alive(self.local), command.poll() if command else 1
+            gone = gone or not up
+            if up and (gone or code is not None):
                 return True
-            time.sleep(2)
+            if code:
+                ended = ended or time.time()
+                if time.time() - ended > 15:
+                    return False
+            time.sleep(1)
         return False
 
     def verify(self):
         if not alive(self.local):
             note("Hermes isn't answering. Starting it.")
-            hermes("gateway", "start", timeout=120)
-            self.come_back()
+            self.come_back("start")
         if not alive(self.address):
             wait_for("Getting the secure address ready. The first time can take a minute.",
                      lambda: alive(self.address), every=4, seconds=240)

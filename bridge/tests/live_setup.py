@@ -40,10 +40,10 @@ if __name__ == "__main__":
             return None
         return subprocess.Popen([*start, "gateway", "run"], env=live.ENV, stdin=subprocess.DEVNULL, stdout=out, stderr=out)
 
-    g = gateway()
-    said, ok = [], False
+    said, ok, g = [], False, None
     try:
-        wait("the worker", (HOME / "handheld/bridge.json").exists, 900)
+        g = gateway()
+        wait("the worker", (HOME / "handheld/bridge.json").exists, 600)
         p = subprocess.Popen([*HERMES, "handheld", "--address", ADDRESS, "--terminal"], env=live.ENV, text=True,
                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                              encoding="utf-8", errors="replace")
