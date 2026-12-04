@@ -5,6 +5,7 @@ import sys
 import tempfile
 import types
 import unittest
+from unittest import mock
 
 P = pathlib.Path(__file__).parents[1] / "handheld-push"
 pkg = types.ModuleType("handheld_phone_test")
@@ -121,11 +122,40 @@ class Phone(unittest.TestCase):
 
     def test_many_at_once(self):
         import threading
+        over, seen = threading.Event(), []
+
+        def look():  # as the phone does, while Hermes is writing
+            while not over.is_set():
+                seen.append(len(F.merged()["playbooks"]))
+        readers = [threading.Thread(target=look) for _ in range(3)]
+        [t.start() for t in readers]
         ts = [threading.Thread(target=lambda n=n: self.call("phone_save", kind="playbook", title=f"p{n}", steps="x"))
               for n in range(24)]
         [t.start() for t in ts]
         [t.join() for t in ts]
+        over.set()
+        [t.join() for t in readers]
         self.assertEqual(len(F.merged()["playbooks"]), 24)
+        self.assertEqual(list(self.root.glob("from-hermes-unreadable-*")), [])
+
+    def test_a_file_in_use_is_waited_for(self):
+        busy = [PermissionError(), PermissionError()]
+
+        def use():
+            if busy:
+                raise busy.pop()
+            return "done"
+        with mock.patch.object(D.os, "name", "nt"), mock.patch.object(D.time, "sleep"):
+            self.assertEqual(D._patient(use), "done")
+        busy[:] = [PermissionError()]
+        with mock.patch.object(D.os, "name", "posix"):
+            self.assertRaises(PermissionError, D._patient, use)
+
+    def test_a_damaged_file_is_kept_aside(self):
+        (self.root / "from-hermes.json").write_text("{half", "utf-8")
+        self.call("phone_save", kind="playbook", title="new", steps="x")
+        self.assertEqual(len(F.merged()["playbooks"]), 1)
+        self.assertEqual(next(self.root.glob("from-hermes-unreadable-*")).read_text("utf-8"), "{half")
 
 
 if __name__ == "__main__":

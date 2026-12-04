@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import time
 from datetime import datetime
 from pathlib import Path
@@ -213,8 +214,14 @@ def _load(p: Path):
     try:
         if p.is_symlink() or p.stat().st_size > MAX_BOARD:
             return None
-        v = json.loads(p.read_text("utf-8"))
-        return v if isinstance(v, dict) else None
+        for left in range(50, -1, -1):
+            try:
+                v = json.loads(p.read_text("utf-8"))
+                return v if isinstance(v, dict) else None
+            except PermissionError:  # Windows, while another program has it open
+                if os.name != "nt" or not left:
+                    raise
+                time.sleep(0.02)
     except (OSError, ValueError, RecursionError):
         return None
 

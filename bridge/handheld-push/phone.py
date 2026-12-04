@@ -90,10 +90,14 @@ def _put(key: str, thing: dict) -> None:
     path = delivery.root() / "from-hermes.json"
     with open(delivery.root() / ".from-hermes.lock", "w") as lock:
         delivery._lock(lock, wait=True)
-        doc = delivery._read(path, MOST)
-        if not isinstance(doc, dict):
-            if path.exists():  # unreadable: kept aside, never written over
-                path.replace(path.with_name(f"from-hermes-unreadable-{int(time.time())}.json"))
+        try:
+            doc = json.loads(delivery._patient(path.read_text, "utf-8"))
+        except FileNotFoundError:
+            doc = {}
+        except (ValueError, RecursionError):
+            doc = None
+        if not isinstance(doc, dict):  # damaged: kept aside, never written over
+            delivery._patient(path.replace, path.with_name(f"from-hermes-unreadable-{int(time.time())}.json"))
             doc = {}
         rows = [x for x in doc.get(key) or [] if isinstance(x, dict) and x.get("id") != thing["id"]]
         doc[key] = [*rows, thing][-LIMIT:]

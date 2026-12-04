@@ -42,13 +42,24 @@ except ImportError:  # Windows
                     raise
                 time.sleep(0.02)
 
-VERSION = "1.6.1"
+VERSION = "1.6.2"
 _LOG = logging.getLogger("hermes_plugins.handheld_push")
 _wake = threading.Event()
 _jwt: tuple[float, str] | None = None
 LOG_MAX, LOG_KEEP, LOG_DAYS = 200_000, 200, 14
 STALE = {"approval": 600, "question": 3600}  # seconds; a day for everything else
 URGENT = {"approval", "question", "test"}
+
+
+def _patient(do, *args):
+    """Windows refuses to open or replace a file for the moment another program is using it."""
+    for left in range(100, -1, -1):
+        try:
+            return do(*args)
+        except PermissionError:
+            if os.name != "nt" or not left:
+                raise
+            time.sleep(0.02)
 
 
 def home() -> Path:
@@ -114,14 +125,14 @@ def _write(path: Path, obj) -> None:
         json.dump(obj, f, ensure_ascii=False)
         f.flush()
         os.fsync(f.fileno())
-    os.replace(tmp, path)
+    _patient(os.replace, tmp, path)
 
 
 def _read(path: Path, limit=200_000):
     try:
         if path.stat().st_size > limit:
             return None
-        return json.loads(path.read_text("utf-8"))
+        return json.loads(_patient(path.read_text, "utf-8"))
     except (OSError, ValueError, RecursionError):
         return None
 
@@ -138,7 +149,7 @@ def record(event: dict) -> dict:
             tmp = r / ".inbox.tmp"
             tmp.write_text("\n".join(tail) + "\n", "utf-8")
             tmp.chmod(0o600)
-            os.replace(tmp, log)
+            _patient(os.replace, tmp, log)
         fd = os.open(log, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
         with os.fdopen(fd, "a", encoding="utf-8") as f:
             f.write(json.dumps(event, ensure_ascii=False) + "\n")
@@ -168,7 +179,7 @@ def tidy(now: float | None = None) -> None:
             fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
             with os.fdopen(fd, "w", encoding="utf-8") as f:
                 f.write("".join(x + "\n" for x in keep))
-            os.replace(tmp, log)
+            _patient(os.replace, tmp, log)
     for p in (r / "watch").glob("*.json"):  # copies of boards that no longer exist
         if not p.name.startswith(".") and not (r / "boards" / p.name).exists():
             p.unlink(missing_ok=True)
