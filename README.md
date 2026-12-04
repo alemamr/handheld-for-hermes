@@ -33,7 +33,7 @@ Handheld doesn't care what your computer is. [These tests](.github/workflows/sys
 | **Linux** | Ubuntu (Intel/AMD and ARM), Debian, Fedora, Arch |
 | **Docker** | The official image, Intel/AMD and ARM |
 
-[![Systems](https://github.com/alemam-alrefaei/handheld-for-hermes/actions/workflows/systems.yml/badge.svg?branch=main)](https://github.com/alemam-alrefaei/handheld-for-hermes/actions/workflows/systems.yml) WSL, servers without a screen and NAS boxes: see [setting up](docs/SETUP.md#other-places).
+[![Systems](https://github.com/alemamr/handheld/actions/workflows/systems.yml/badge.svg?branch=main)](https://github.com/alemamr/handheld/actions/workflows/systems.yml) WSL, servers without a screen and NAS boxes: see [setting up](docs/SETUP.md#other-places).
 
 ## How it fits together
 
@@ -100,4 +100,4 @@ The logic tests also run end to end against a throwaway Hermes gateway when `HAN
 
 [Mozilla Public License 2.0](LICENSE): use it, read it, change it, and publish your changes to these files if you distribute them. The name and icon are [not included](TRADEMARKS.md). Pro in the App Store version pays for the work and the relay; building it yourself is free.
 
-Made by [Alemam Alrefaei](https://github.com/alemam-alrefaei). Handheld is independent and not affiliated with Nous Research.
+Made by [Alemam Alrefaei](https://github.com/alemamr). Handheld is independent and not affiliated with Nous Research.
