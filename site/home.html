@@ -1,7 +1,7 @@
 <section class="hero">
 <div>
 <h1>Your Hermes Agent, in your hand.</h1>
-<p class="lead">Handheld is an independent iPhone app for Hermes Agent, the AI agent on your own computer. Give it work from anywhere, watch each step, answer when it asks, and keep the results where you can find them.</p>
+<p class="lead">Handheld is an independent iPhone app for Hermes Agent, the AI agent on your own computer. Start a task from anywhere, get a notification when it’s done or needs an answer, and find the result later.</p>
 <p><!--if app_store--><a class="get" href="{{app_store}}">Download on the App Store</a><!--else--><span class="soon">Available soon on the App Store</span><!--end--></p>
 </div>
 <img src="today.jpg" width="598" height="1300" alt="Handheld’s Today screen: new results, coming up, and what is slipping.">
@@ -23,34 +23,34 @@
 <section class="row">
 <img src="board.jpg" width="598" height="1300" loading="lazy" alt="A board for a job search with totals, a pipeline and a chart.">
 <div>
-<h2>Results that don’t sink</h2>
+<h2>Boards</h2>
 <p>Ask once, and Hermes makes a page that stays up to date: your job search, a price you’re watching, a project. We call it a board. Handheld marks what changed since you last looked, and anything you change on the phone, Hermes picks up.</p>
 </div>
 </section>
 <section class="row flip">
 <img src="chat.jpg" width="598" height="1300" loading="lazy" alt="A chat where Hermes applied to four roles and shows them in a table.">
 <div>
-<h2>Keeps its place when you don’t</h2>
-<p>Lose signal, lock the phone, switch apps. The chat catches up from where it was, and what you wrote offline goes out once and in order. Approve or refuse a command from the Lock Screen.</p>
+<h2>Chat that survives a bad connection</h2>
+<p>When you lose signal or lock the phone, the chat catches up from where it stopped. Messages you wrote offline are sent once, in order, when you’re back. You can approve or refuse a command from the Lock Screen.</p>
 </div>
 </section>
 <section class="row">
 <img src="live.jpg" width="598" height="1300" loading="lazy" alt="A chat in progress: Hermes is comparing flights, with each search, site and file shown as a step, and a plan that is one third done.">
 <div>
-<h2>See the work, not a spinner</h2>
-<p>Every search, site, command and file appears as it happens, with its plan. Steer it, ask something on the side, or stop it. Choose what it may do without asking.</p>
+<h2>Watch it work</h2>
+<p>Each search, website, command and file shows up as it happens, next to the plan Hermes is following. You can correct it, ask a side question or stop it, and choose per chat what it may do without asking.</p>
 </div>
 </section>
 <section class="row flip">
 <img src="manage.jpg" width="598" height="1300" loading="lazy" alt="Manage Hermes: abilities, skills, plugins, connected apps, channels, personality, memory and voice.">
 <div>
-<h2>All of Hermes, on your phone</h2>
-<p>Skills, plugins, connected apps, memory, personality, models, schedules, updates. Dictate with the speech recognition you set up in Hermes. And your agent can add goals, alerts and playbooks to the app for you.</p>
+<h2>Manage Hermes</h2>
+<p>Skills, plugins, connected apps, memory, personality, models, schedules and updates, without opening a terminal. Dictation can use the speech recognition you already set up in Hermes.</p>
 </div>
 </section>
 <section class="where">
-<h2>Wherever your Hermes runs</h2>
-<p>A Mac on your desk, a Windows PC, a Linux server, a container. On each, a real Hermes is tested to send every kind of alert, also when the connection drops or Hermes crashes before it could.<!--if repo--> <a href="https://github.com/{{repo}}/actions/workflows/systems.yml">See the latest run</a>.<!--end--></p>
+<h2>Works with Hermes on</h2>
+<p>Each of these is tested with a real Hermes: setup from nothing, then every kind of notification, including after a dropped connection and after a crash.<!--if repo--> <a href="https://github.com/{{repo}}/actions/workflows/systems.yml">See the latest run</a>.<!--end--></p>
 <table>
 <tbody>
 <tr><th scope="row">macOS</th><td>Apple silicon</td></tr>
@@ -82,15 +82,18 @@
 </section>
 <section class="plain">
 <div>
-<h2>Set up by scanning</h2>
-<p>Run one command on the computer that has Hermes, and scan the code. It works once, for two minutes, and holds no password. You need an iPhone with iOS 26 or later, and Hermes on a Mac, Windows or Linux computer, or in Docker.</p>
+<h2>Setup</h2>
+<p>On the computer that runs Hermes:</p>
+<pre><code>hermes plugins install {{repo}}/bridge/handheld-push --enable
+hermes handheld</code></pre>
+<p>It shows a code. Scan it with the app. The code works once, lasts two minutes and holds no password. You need iOS 26 or later.</p>
 </div>
 <div>
-<h2>Something wrong, or an idea?</h2>
-<p>Report it from the app: Settings, <em>Report a problem</em>. You see the whole report before you send it, and nothing is attached without you.<!--if repo--> Or write it up <a href="https://github.com/{{repo}}/issues/new/choose">on GitHub</a>.<!--end--> <a href="support.html">All help</a>.</p>
+<h2>Help</h2>
+<p>In the app: Settings, <em>Report a problem</em>. You see the whole report before you send it.<!--if repo--> Or open an issue <a href="https://github.com/{{repo}}/issues/new/choose">on GitHub</a>.<!--end--> <a href="support.html">Common problems</a>.</p>
 </div>
 <div>
-<h2>Free, and Pro for more</h2>
-<p>Chat, notifications, approvals, schedules and widgets are free, with two boards. Pro adds unlimited boards, saved multi-step tasks, reminders of what’s slipping, a spoken morning brief, full history and export. Everything is open for your first two months, with nothing to sign up for and nothing to cancel. After that Pro is $1.99 a month, or $29.99 once and it’s yours forever.</p>
+<h2>Price</h2>
+<p>Free: chat, notifications, approvals, schedules, widgets and two boards. Pro, $1.99 a month or $29.99 once: unlimited boards, saved multi-step tasks, reminders of what’s slipping, a spoken morning brief, full history and export. Every feature is open for your first two months, with nothing to sign up for or cancel.</p>
 </div>
 </section>

@@ -273,6 +273,23 @@ tbody th {
   gap: 48px 56px;
   padding-block: 112px 120px;
 }
+pre {
+  margin: 12px 0;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow-x: auto;
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+pre code {
+  overflow-wrap: normal;
+  white-space: pre;
+}
+.plain p + p,
+.plain pre + p {
+  margin-top: 12px;
+}
 .plain h2 {
   font-size: 1.75rem;
   line-height: 1.15;
